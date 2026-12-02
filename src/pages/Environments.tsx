@@ -1,7 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { playgroundEnvironment } from "../api/demo";
 import { tryDemo } from "../api/try";
-import { parseEnvironmentUrl } from "../api/environment";
+import { parseEnvironmentUrl, platformRootOf } from "../api/environment";
 import { REQUIRED_SCOPES } from "../api/scopes";
 import { clientFor, getState, isRemembered, rememberOnDevice, setEnvironments, useAppState } from "../store/state";
 import { forgetEverything, importFile, newId, seal, type Environment } from "../store/vault";
@@ -181,6 +181,14 @@ function Welcome({ onAdd }: { onAdd: () => void }) {
   );
 }
 
+function derivedPlatform(url: string): string | undefined {
+  try {
+    return platformRootOf({ url });
+  } catch {
+    return undefined;
+  }
+}
+
 function safeApiRoot(url: string): string {
   try {
     return parseEnvironmentUrl(url).apiRoot;
@@ -272,7 +280,18 @@ function EditEnvironment(props: { env: Environment; onClose: () => void; onSave:
     try {
       const parsed = parseEnvironmentUrl(env.url);
       if (!env.token.trim()) throw new Error("Paste an API token.");
-      props.onSave({ ...env, name: env.name.trim() || parsed.tenantId, url: env.url.trim(), token: env.token.trim() });
+      const platformUrl = env.platformUrl?.trim() ?? "";
+      const platformToken = env.platformToken?.trim() ?? "";
+      if (platformUrl) platformRootOf({ url: env.url, platformUrl });
+      const { platformUrl: _u, platformToken: _t, ...rest } = env;
+      props.onSave({
+        ...rest,
+        name: env.name.trim() || parsed.tenantId,
+        url: env.url.trim(),
+        token: env.token.trim(),
+        ...(platformUrl ? { platformUrl } : {}),
+        ...(platformToken ? { platformToken } : {}),
+      });
     } catch (err) {
       setError((err as Error).message);
     }
@@ -310,6 +329,29 @@ function EditEnvironment(props: { env: Environment; onClose: () => void; onSave:
             A classic access token (<code>dt0c01.…</code>, include <code>apiTokens.read</code> so DMM can list missing scopes) or a platform token (<code>dt0s16.…</code>).
           </small>
         </label>
+        <details open={Boolean(env.platformUrl || env.platformToken)}>
+          <summary>Platform APIs (optional, for the API explorer)</summary>
+          <label class="field">
+            <span>Platform URL</span>
+            <input
+              placeholder={derivedPlatform(env.url) ?? "https://abc12345.apps.dynatrace.com"}
+              value={env.platformUrl ?? ""}
+              onInput={(e) => setEnv({ ...env, platformUrl: e.currentTarget.value })}
+            />
+            <small>Empty: derived for SaaS tenants ({derivedPlatform(env.url) ?? "not derivable from this URL"}). Managed has no platform.</small>
+          </label>
+          <label class="field">
+            <span>Platform token</span>
+            <input
+              type="password"
+              autoComplete="off"
+              placeholder="dt0s16.… (or an OAuth bearer token)"
+              value={env.platformToken ?? ""}
+              onInput={(e) => setEnv({ ...env, platformToken: e.currentTarget.value })}
+            />
+            <small>Only needed when the token above is a classic one. Platform calls go through the local proxy, see the API explorer.</small>
+          </label>
+        </details>
         {error && <div class="error-box">{error}</div>}
         <div class="actions">
           <button type="button" onClick={props.onClose}>

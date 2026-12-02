@@ -25,3 +25,54 @@ export function parseQuery(text: string): Query {
   }
   return query;
 }
+
+/** Where a Platform call for one environment goes, or why it cannot. */
+export type PlatformTarget = { root: string; token: string } | { error: string };
+
+/** The Platform root and bearer token of an environment (its platform token, or its main token when that is one). */
+export function platformTarget(env: { url: string; token: string; platformUrl?: string; platformToken?: string }, rootOf: (env: { url: string; platformUrl?: string }) => string | undefined): PlatformTarget {
+  let root: string | undefined;
+  try {
+    root = rootOf(env);
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) };
+  }
+  if (!root) return { error: "No platform URL: Managed has none; for other domains enter it under Environments → Platform APIs." };
+  const token = env.platformToken?.trim() || (/^dt0s\d{2}\./.test(env.token.trim()) ? env.token.trim() : "");
+  if (!token) return { error: "Platform APIs take a platform token (dt0s16.…) or an OAuth bearer token, not a classic API token: add one under Environments → Platform APIs." };
+  return { root, token };
+}
+
+export interface CurlInput {
+  method: string;
+  /** Full URL with query. */
+  url: string;
+  /** Header value with the token left as a shell variable, e.g. "Bearer $DT_PLATFORM_TOKEN". */
+  authorization: string;
+  accept: string;
+  body?: { kind: "json" | "text"; text: string; contentType: string } | { kind: "binary"; fileName: string; contentType: string } | { kind: "multipart"; field: string; fileName: string; fields: Record<string, string> };
+}
+
+/** POSIX shell single-quoting. */
+export function shellQuote(text: string): string {
+  return `'${text.replace(/'/g, `'\\''`)}'`;
+}
+
+/** A curl command for one call; the token stays a shell variable so the command can be shared. */
+export function curlCommand(input: CurlInput): string {
+  const lines = [`curl -sS -X ${input.method} ${shellQuote(input.url)}`, `-H "Authorization: ${input.authorization}"`, `-H ${shellQuote(`Accept: ${input.accept}`)}`];
+  const body = input.body;
+  let heredoc = "";
+  if (body?.kind === "json" || body?.kind === "text") {
+    lines.push(`-H ${shellQuote(`Content-Type: ${body.contentType}`)}`, "--data-binary @-");
+    let marker = "DMM_BODY";
+    while (body.text.split("\n").includes(marker)) marker += "_";
+    heredoc = ` <<'${marker}'\n${body.text}\n${marker}`;
+  } else if (body?.kind === "binary") {
+    lines.push(`-H ${shellQuote(`Content-Type: ${body.contentType}`)}`, `--data-binary @${shellQuote(body.fileName)}`);
+  } else if (body?.kind === "multipart") {
+    for (const [name, value] of Object.entries(body.fields)) lines.push(`--form-string ${shellQuote(`${name}=${value}`)}`);
+    lines.push(`-F ${shellQuote(`${body.field}=@${body.fileName}`)}`);
+  }
+  return lines.join(" \\\n  ") + heredoc;
+}

@@ -1,5 +1,6 @@
 // Serves the mock Dynatrace over HTTP with CORS, Managed-style at
-// http://localhost:<port>/e/{production,staging,development}.
+// http://localhost:<port>/e/{production,staging,development}. Platform paths (/e/<env>/platform/…)
+// answer without CORS, so a browser needs scripts/platform-proxy.mjs, as with Dynatrace.
 //
 //   node mock/server.mjs [port]
 
@@ -11,6 +12,12 @@ const handle = createMock();
 
 createServer((req, res) => {
   const origin = req.headers.origin ?? "*";
+  // Like *.apps.dynatrace.com: the platform domain refuses cross-site browser requests (preflight 403).
+  const platform = /^\/e\/[^/]+\/platform\//.test(req.url ?? "");
+  if (req.method === "OPTIONS" && platform) {
+    res.writeHead(403, { Vary: "Origin,Access-Control-Request-Method,Access-Control-Request-Headers" });
+    return res.end();
+  }
   if (req.method === "OPTIONS") {
     res.writeHead(200, {
       "Access-Control-Allow-Origin": origin,
@@ -31,7 +38,8 @@ createServer((req, res) => {
       body = undefined;
     }
     const result = handle(req.method, req.url, req.headers.authorization, body, req.headers.accept);
-    res.writeHead(result.status, { "Content-Type": result.type ?? "application/json", "Access-Control-Allow-Origin": origin, "Access-Control-Expose-Headers": "*", Vary: "Origin" });
+    const cors = platform ? {} : { "Access-Control-Allow-Origin": origin, "Access-Control-Expose-Headers": "*" };
+    res.writeHead(result.status, { "Content-Type": result.type ?? "application/json", ...cors, Vary: "Origin" });
     res.end(result.body === undefined ? "" : result.type ? Buffer.from(result.body) : JSON.stringify(result.body));
   });
 }).listen(PORT, () => console.log(`Mock Dynatrace on http://localhost:${PORT}/e/{production,staging,development}`));

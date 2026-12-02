@@ -58,3 +58,27 @@ export function parseEnvironmentUrl(input: string): ParsedEnvironment {
 function isLocalhost(host: string): boolean {
   return host === "localhost" || host === "127.0.0.1" || host === "[::1]";
 }
+
+/**
+ * Root of the Platform APIs (…/platform/…) for an environment: the URL the user gave, else the
+ * apps domain of a production SaaS tenant (https://<tenant>.apps.dynatrace.com, the pattern
+ * developer.dynatrace.com documents). Managed has no platform; other domains need it entered.
+ */
+export function platformRootOf(env: { url: string; platformUrl?: string }): string | undefined {
+  const given = env.platformUrl?.trim();
+  if (given) {
+    const url = new URL(/^https?:\/\//i.test(given) ? given : `https://${given}`);
+    if (url.protocol !== "https:" && !isLocalhost(url.hostname)) throw new Error("The platform URL must use https.");
+    return `${url.origin}${url.pathname.replace(/\/+$/, "").replace(/\/platform(\/.*)?$/, "")}`;
+  }
+  const raw = env.url.trim();
+  if (TENANT_ID.test(raw)) return `https://${raw.toLowerCase()}.apps.dynatrace.com`;
+  let host: string;
+  try {
+    host = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`).hostname.toLowerCase();
+  } catch {
+    return undefined;
+  }
+  const saas = host.match(/^([a-z0-9]+)\.(?:live|apps)\.dynatrace\.com$/);
+  return saas ? `https://${saas[1]}.apps.dynatrace.com` : undefined;
+}

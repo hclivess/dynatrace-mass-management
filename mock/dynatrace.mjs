@@ -304,6 +304,19 @@ function route(e, method, path, url, body, accept) {
 }
 
 const TOKEN = /^(dt0c01\.MOCK|dt0s16\.MOCK)/;
+
+/** The platform domain (/platform/…): a platform token as Bearer only, like Dynatrace. */
+function platformRoute(e, method, path, authorization, body) {
+  if (!/^Bearer dt0s16\.MOCK/.test(authorization ?? "")) return { status: 401, body: { error: { code: 401, message: "Platform APIs take a platform token or OAuth bearer token" } } };
+  if (method === "GET" && path === "/platform/document/v1/documents") {
+    const documents = ["Plant overview", "Host health", "Release board"].map((name, i) => ({ id: `${e.name}-doc-${i + 1}`, name, type: "dashboard", version: 1 }));
+    return { status: 200, body: { documents, totalCount: documents.length } };
+  }
+  if (method === "POST" && path === "/platform/storage/query/v1/query:execute") {
+    return { status: 200, body: { state: "SUCCEEDED", result: { records: [{ query: String(body?.query ?? ""), environment: e.name }], metadata: {} } } };
+  }
+  return { status: 404, body: { error: { code: 404, message: `No mock for ${method} ${path}` } } };
+}
 /** The smallest valid zip (end-of-central-directory record only): what a download returns. */
 const EMPTY_ZIP = new Uint8Array([0x50, 0x4b, 0x05, 0x06, ...new Array(18).fill(0)]);
 
@@ -328,6 +341,7 @@ export function createMock() {
     const env = match && environments[match[1]];
     if (!env) return { status: 404, body: { error: { code: 404, message: "Unknown environment" } } };
     if (!TOKEN.test((authorization ?? "").replace(/^(Api-Token|Bearer) /, ""))) return { status: 401, body: { error: { code: 401, message: "Missing or invalid token" } } };
+    if (match[2].startsWith("/platform/")) return platformRoute(env, method, match[2], authorization, body);
     try {
       return route(env, method, match[2], url, body, accept);
     } catch (error) {

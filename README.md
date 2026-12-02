@@ -9,11 +9,11 @@ Try it without a Dynatrace account:
 - **[Live on the Dynatrace Playground →](https://hclivess.github.io/dynatrace-mass-management/#/try/playground)** real hosts, problems, SLOs and metrics from Dynatrace's public demo environment, read-only.
 - **[With sample data →](https://hclivess.github.io/dynatrace-mass-management/#/try/sample)** three invented environments answered inside the page; every feature works, including bulk changes.
 
-![Hosts page on the Dynatrace Playground with eleven hosts selected for a bulk action](docs/thumb.png)
+![Hosts page with a host group selected for a bulk action](docs/thumb.png)
 
-![Overview, selecting hosts, problems, SLOs and a CPU chart, recorded on the Dynatrace Playground](docs/demo.gif)
+![Overview, disabling monitoring on a host group, copying auto-tags to two environments, a metric chart, and a DQL query on two environments through the API explorer](docs/demo.gif)
 
-*Screens recorded read-only on the public [Dynatrace Playground](https://wkf10640.apps.dynatrace.com/). DMM is an independent open-source tool, not affiliated with or endorsed by Dynatrace.*
+*Screens recorded against the bundled mock Dynatrace (`mock/`, invented data). DMM is an independent open-source tool, not affiliated with or endorsed by Dynatrace.*
 
 ## What it does
 
@@ -25,7 +25,7 @@ Try it without a Dynatrace account:
 3. **Copy configuration between environments.** Pick any Settings 2.0 schema (auto-tags, maintenance windows, management zones, alerting profiles, notifications, metric events, …), select objects, choose target environments. Each target validates first, existing names are skipped, and failures are reported per object.
 4. **Export everything.** Every table exports to CSV or JSON; settings, dashboards and request naming rules export and import as JSON; Extensions 2.0 zips download exactly as uploaded (signature included) and upload after Dynatrace validates them.
 5. **Look around.** Metric explorer with charts, entity queries, events (and sending deployment events), logs, releases, SLOs, extensions, network zones, audit log.
-6. **Every other endpoint: the API explorer.** All 667 documented endpoints of the Environment API v2 and v1 and the Configuration API, filterable by section, path, purpose and scope. Pick one, fill in its parameters and body (JSON, text, a file, or multipart), and send it to one or several environments at once. JSON and CSV answers show and download; installers and zips download as files. Changes ask first, and the read-only demo stays read-only. The list is generated from the docs tables in `docs/api/` (`node scripts/build-catalog.mjs`), which were read off docs.dynatrace.com page by page; a test fails if the two drift apart or if a path DMM calls is missing.
+6. **Every other endpoint: the API explorer.** All 1305 documented endpoints: 667 of the Environment API v2 and v1 and the Configuration API, and 638 of the Platform APIs (Grail/DQL, Documents, Automation, App Engine, SLOs, …), filterable by section, path, purpose and scope. Pick one, fill in its parameters and body (JSON, text, a file, or multipart), and send it to one or several environments at once. JSON and CSV answers show and download; installers and zips download as files. Changes ask first, and the read-only demo stays read-only. Every call can also be copied as a curl command, with the token left as a shell variable. Platform calls go through a small local proxy (see [Platform APIs](#platform-apis)). The list is generated from the docs tables in `docs/api/` (`node scripts/build-catalog.mjs`), which were read off docs.dynatrace.com page by page; a test fails if the two drift apart or if a path DMM calls is missing.
 
 All requests go **directly from your browser to Dynatrace**. There is no DMM server; the page is static files on GitHub Pages.
 
@@ -77,10 +77,28 @@ Scopes for a classic token, by page — give only what you use:
 
 ## What a browser cannot reach
 
-Dynatrace only allows cross-site browser requests on the classic environment domain (`*.live.dynatrace.com`, Managed `/e/<id>`). These are blocked by Dynatrace's CORS policy, so DMM does not offer them:
+Dynatrace only allows cross-site browser requests on the classic environment domain (`*.live.dynatrace.com`, Managed `/e/<id>`). On the platform domain `*.apps.dynatrace.com` the browser's preflight is answered with 403 and no CORS headers (checked on the Playground tenant). So:
 
-- **Account Management** (users, groups, permissions; `api.dynatrace.com`, `sso.dynatrace.com`) — DMM 1.x had this through its Python server.
-- **Platform APIs** on `*.apps.dynatrace.com`: Grail/DQL, new dashboards (Documents), the new SLO service, platform-token management. The API explorer leaves them out for this reason (the docs tables list the platform SLO endpoints for completeness).
+- **Platform APIs** (Grail/DQL, Documents, Automation, App Engine, the new SLO service, …): in the API explorer through the local proxy, or as curl. See [Platform APIs](#platform-apis).
+- **Account Management** (users, groups, permissions; `api.dynatrace.com`, `sso.dynatrace.com`): not offered. DMM 1.x had this through its Python server.
+
+## Platform APIs
+
+The API explorer lists every request of Dynatrace's generated platform clients (`@dynatrace-sdk/client-*`, see `docs/api/platform.md`). To send them from the browser, run the proxy on your own machine:
+
+```
+git clone https://github.com/hclivess/dynatrace-mass-management && cd dynatrace-mass-management
+npm run proxy       # Node.js only, no install needed; listens on http://127.0.0.1:8790
+```
+
+It forwards only `/platform/…` paths, only to `https://<tenant>.apps.dynatrace.com` (more with `--allow <url>`), only for DMM's own pages (more with `--origin <url>`), and only the `Authorization`, `Accept` and `Content-Type` headers. It stores nothing and never logs headers, tokens or bodies. Another port: `npm run proxy -- --port 8800`, and set it in the explorer's "Platform proxy" field.
+
+Per environment (Environments → Edit → *Platform APIs*):
+
+- **Platform URL**: empty means `https://<tenant>.apps.dynatrace.com`, derived from a SaaS tenant. Managed has no platform; for other domains enter it.
+- **Platform token**: a platform token (`dt0s16.…`) or an OAuth bearer token, sent as `Bearer`. Not needed when the environment's main token is already a platform token. Dynatrace documents these two ways in; whether a classic `dt0c01` token works on the platform domain is not stated, so DMM does not send one there.
+
+Without the proxy, *Copy as curl* gives the same call for a terminal.
 
 Some classic APIs DMM uses are deprecated by Dynatrace but still work, and the page says so where it applies: log search and Extensions 2.0 (end of life end of 2027), classic API tokens, classic SLOs.
 
@@ -103,6 +121,7 @@ npm test            # unit tests: URL parsing, pagination, retries, errors, vaul
 npm run build       # → dist/, static files
 npx playwright install chromium
 npm run e2e         # self-test: the built site against a mock Dynatrace (mock/)
+npm run proxy       # local proxy for the Platform APIs (see "Platform APIs")
 node scripts/build-catalog.mjs   # rebuild src/api/catalog.ts after editing docs/api/*.md
 node scripts/screenshot.mjs   # docs/thumb.png and docs/demo.gif from a real run (mock data)
 DT_DEMO_TOKEN=… node scripts/screenshot.mjs           # the same, on the Dynatrace Playground
@@ -113,9 +132,16 @@ Both live scripts only read: every request that would change something is blocke
 
 The hosted site's "Try it live" uses a read-only Playground token stored as the `DMM_PLAYGROUND_TOKEN` repository secret and injected only into the GitHub Pages build (`VITE_PLAYGROUND_TOKEN`). When the Playground is reset, create a new read-only token there, update the secret, and re-run the workflow on `main`.
 
-`npm run mock` starts the mock on <http://localhost:8787/e/production> (also `staging`, `development`; token `dt0c01.MOCK…`). All its data is invented.
+`npm run mock` starts the mock on <http://localhost:8787/e/production> (also `staging`, `development`; token `dt0c01.MOCK…`). Its `/platform/…` paths refuse cross-site browser requests like the real platform domain and take `dt0s16.MOCK…` as Bearer. All its data is invented.
 
 Every push runs the tests on Linux, Windows and macOS and the end-to-end self-test. A push to `main` then deploys GitHub Pages; a tag `v*` attaches the zipped site with its `.sha256` to the GitHub release. The version lives only in `package.json`.
+
+## Changes in 2.3.0
+
+- **Platform APIs in the API explorer**: all 638 requests of Dynatrace's platform clients, sent through `npm run proxy`, a dependency-free local proxy, because the platform domain refuses browser calls from other sites.
+- **Copy as curl** for every endpoint and environment, with the token as a shell variable (`$DT_API_TOKEN`, `$DT_PLATFORM_TOKEN`), never its value.
+- Environments take an optional platform URL and platform token.
+- Multipart bodies take extra form fields (`name=value`), as Documents and lookup uploads need.
 
 ## Changes in 2.2.0
 

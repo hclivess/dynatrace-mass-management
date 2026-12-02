@@ -12,10 +12,12 @@ import { chromium } from "@playwright/test";
 const MOCK = "http://localhost:8787/e";
 const SITE = "http://localhost:4173";
 const ENVIRONMENTS = [
-  { id: "env-prod", name: "Production", url: `${MOCK}/production`, token: "dt0c01.MOCK.production" },
-  { id: "env-stage", name: "Staging", url: `${MOCK}/staging`, token: "dt0c01.MOCK.staging" },
+  { id: "env-prod", name: "Production", url: `${MOCK}/production`, token: "dt0c01.MOCK.production", platformUrl: `${MOCK}/production`, platformToken: "dt0s16.MOCK.production" },
+  { id: "env-stage", name: "Staging", url: `${MOCK}/staging`, token: "dt0c01.MOCK.staging", platformUrl: `${MOCK}/staging`, platformToken: "dt0s16.MOCK.staging" },
   { id: "env-dev", name: "Development", url: `${MOCK}/development`, token: "dt0c01.MOCK.development" },
 ];
+// The local platform proxy for the mock (scripts/platform-proxy.mjs), on its own port.
+const PROXY_PORT = "8797";
 const PLAYGROUND = process.env.DT_DEMO_TOKEN
   ? [{ id: "env-playground", name: "Dynatrace Playground", url: "wkf10640", token: process.env.DT_DEMO_TOKEN }]
   : null;
@@ -25,6 +27,7 @@ const scheme = process.argv.includes("--dark") ? "dark" : "light";
 const servers = [
   spawn("node", ["mock/server.mjs", "8787"], { stdio: "ignore" }),
   spawn("npx", ["vite", "preview", "--port", "4173", "--strictPort"], { stdio: "ignore" }),
+  spawn("node", ["scripts/platform-proxy.mjs", "--port", PROXY_PORT, "--allow", `${MOCK}/production`, "--allow", `${MOCK}/staging`], { stdio: "ignore" }),
 ];
 const stop = () => servers.forEach((s) => s.kill());
 process.on("exit", stop);
@@ -42,6 +45,7 @@ async function waitFor(url) {
 }
 await waitFor(SITE);
 await waitFor(`${MOCK}/production/api/v2/metrics`);
+await waitFor(`http://127.0.0.1:${PROXY_PORT}/platform/`);
 
 const browser = await chromium.launch();
 const size = { width: 1280, height: 760 };
@@ -49,9 +53,10 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function newContext(video) {
   const context = await browser.newContext({ viewport: size, colorScheme: scheme, deviceScaleFactor: video ? 1 : 2, ...(video ? { recordVideo: { dir: "docs/.video", size } } : {}) });
-  await context.addInitScript((list) => {
+  await context.addInitScript(([list, proxy]) => {
     if (!sessionStorage.getItem("dmm.session")) sessionStorage.setItem("dmm.session", JSON.stringify(list));
-  }, PLAYGROUND ?? ENVIRONMENTS);
+    localStorage.setItem("dmm.platformProxy", proxy);
+  }, [PLAYGROUND ?? ENVIRONMENTS, `http://127.0.0.1:${PROXY_PORT}`]);
   if (PLAYGROUND) {
     // The Playground is shared: the recording may read, never change anything.
     await context.route(/dynatrace\.com/, (route) => {
@@ -161,6 +166,27 @@ if (onlyShots) {
       await page.waitForLoadState("networkidle");
       await pause(500);
       await page.getByRole("button", { name: "Query" }).click();
+      await pause(2200);
+      // API explorer: a DQL query on two environments through the local platform proxy, then as curl.
+      await page.getByRole("link", { name: "API explorer" }).click();
+      await pause(900);
+      await slowType(page.getByPlaceholder("Filter…"), "Starts a Grail query");
+      await pause(600);
+      await page.locator("tbody tr").first().click();
+      await pause(900);
+      const body = page.getByLabel("Body");
+      await body.fill("");
+      await slowType(body, '{"query": "fetch logs | limit 5"}');
+      await page.getByRole("checkbox", { name: "Staging" }).check();
+      await pause(500);
+      await page.getByRole("button", { name: "Send to 2 environments" }).click();
+      await pause(900);
+      await page.getByRole("dialog").getByRole("button", { name: "Send" }).click();
+      await page.locator(".api-outcome").nth(1).waitFor();
+      await page.locator(".api-outcome").first().scrollIntoViewIfNeeded();
+      await pause(2000);
+      await page.getByText("Copy as curl").click();
+      await page.locator(".api-curl pre").first().scrollIntoViewIfNeeded();
       await pause(2600);
     }
     await context.close();

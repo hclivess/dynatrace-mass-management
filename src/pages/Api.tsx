@@ -1,7 +1,8 @@
 import { useMemo, useState } from "preact/hooks";
 import { ENDPOINTS, type Endpoint } from "../api/catalog";
-import { fillPath, parseQuery, pathParameters } from "../api/explorer";
-import type { CallResult, Query } from "../api/http";
+import { parseEnvironmentUrl, platformRootOf } from "../api/environment";
+import { curlCommand, fillPath, parseQuery, pathParameters, platformTarget, type CurlInput } from "../api/explorer";
+import { authorization, Http, type CallResult, type Query } from "../api/http";
 import { clientFor, useAppState, useCurrent } from "../store/state";
 import type { Environment } from "../store/vault";
 import { confirm, download, JsonView, pickFile, useBusy } from "../ui/feedback";
@@ -9,18 +10,31 @@ import { Badge, PageHead } from "../ui/Page";
 import { Table } from "../ui/Table";
 
 /**
- * Every documented endpoint of the Environment API v1/v2 and the Configuration API (the catalogue
- * in src/api/catalog.ts, built from docs/api/*.md), callable against one or many environments.
- * Pages with their own screens are friendlier; this one covers everything else.
+ * Every documented endpoint of the Environment API v1/v2, the Configuration API and the Platform
+ * APIs (the catalogue in src/api/catalog.ts, built from docs/api/*.md), callable against one or
+ * many environments, or copied as curl. The platform domain refuses browser calls from other sites,
+ * so Platform calls go through scripts/platform-proxy.mjs on the user's machine.
  */
+
+const PROXY_KEY = "dmm.platformProxy";
+const DEFAULT_PROXY = "http://127.0.0.1:8790";
+
+function savedProxy(): string {
+  try {
+    return localStorage.getItem(PROXY_KEY) || DEFAULT_PROXY;
+  } catch {
+    return DEFAULT_PROXY;
+  }
+}
 export function Api() {
   const [chosen, setChosen] = useState<Endpoint | null>(null);
   return (
     <>
       <PageHead title="API explorer" />
       <p class="intro">
-        All {ENDPOINTS.length} documented endpoints of the Environment API (v2 and v1) and the Configuration API. Pick one, fill in
-        its parameters and send it to one or several environments. The token needs the scope the row names.
+        All {ENDPOINTS.length} documented endpoints of the Environment API (v2 and v1), the Configuration API and the Platform APIs.
+        Pick one, fill in its parameters and send it to one or several environments, or copy it as curl. The token needs the
+        scope the row names. Platform calls need the local proxy (<code>npm run proxy</code>) and a platform token.
       </p>
       {chosen ? (
         <CallForm key={`${chosen.method} ${chosen.path}`} endpoint={chosen} onBack={() => setChosen(null)} />
@@ -63,6 +77,9 @@ function CallForm(props: { endpoint: Endpoint; onBack: () => void }) {
   const [body, setBody] = useState(endpoint.request === "json" ? "{\n}" : "");
   const [file, setFile] = useState<File | null>(null);
   const [field, setField] = useState("file");
+  const [formFields, setFormFields] = useState("");
+  const [proxy, setProxy] = useState(savedProxy);
+  const platform = endpoint.api === "Platform API";
   const [targets, setTargets] = useState<Set<string>>(new Set([current.id]));
   const [outcomes, setOutcomes] = useState<Outcome[]>([]);
   const [busy, run] = useBusy();
@@ -72,7 +89,7 @@ function CallForm(props: { endpoint: Endpoint; onBack: () => void }) {
 
   const send = () =>
     run(async () => {
-      const options = buildOptions(endpoint, query, accept, body, file, field);
+      const options = buildOptions(endpoint, query, accept, body, file, field, formFields);
       const path = fillPath(endpoint.path, params);
       const envs = environments.filter((e) => targets.has(e.id));
       if (changes && !(await confirm({ title: `${endpoint.method} ${path}`, body: `Send this ${endpoint.method} to ${envs.map((e) => e.name).join(", ")}?`, action: "Send", danger: endpoint.method === "DELETE" }))) return;
@@ -80,9 +97,10 @@ function CallForm(props: { endpoint: Endpoint; onBack: () => void }) {
       const done: Outcome[] = [];
       for (const env of envs) {
         try {
-          done.push({ env, path, result: await clientFor(env).http.call(endpoint.method, path, options) });
+          done.push({ env, path, result: await (platform ? platformHttp(env, proxy) : clientFor(env).http).call(endpoint.method, path, options) });
         } catch (error) {
-          done.push({ env, path, error: error instanceof Error ? error.message : String(error) });
+          const message = error instanceof Error ? error.message : String(error);
+          done.push({ env, path, error: platform && message.startsWith("Cannot reach") ? `Cannot reach the DMM platform proxy at ${proxy}. Start it on this machine with npm run proxy (see the README).` : message });
         }
         setOutcomes([...done]);
       }
@@ -97,6 +115,12 @@ function CallForm(props: { endpoint: Endpoint; onBack: () => void }) {
       <h2><code>{endpoint.method} {endpoint.path}</code></h2>
       <p>{endpoint.purpose} <span class="muted">Scope: {endpoint.scope || "not stated"}.</span></p>
       {endpoint.deprecated && <div class="notice warn">Deprecated: {endpoint.deprecated}</div>}
+      {platform && (
+        <div class="notice">
+          Dynatrace's platform domain refuses calls from web pages on other sites, so DMM sends this through the proxy you run
+          yourself: <code>npm run proxy</code> in a DMM checkout (Node.js only, listens on 127.0.0.1). Or copy the curl command below.
+        </div>
+      )}
       <form class="stack" onSubmit={(e) => { e.preventDefault(); void send(); }}>
         {names.map((name) => (
           <label key={name}>
@@ -123,10 +147,16 @@ function CallForm(props: { endpoint: Endpoint; onBack: () => void }) {
           </label>
         )}
         {endpoint.request === "multipart" && (
-          <label>
-            Form field name for the file (see the docs page)
-            <input value={field} onInput={(e) => setField(e.currentTarget.value)} />
-          </label>
+          <>
+            <label>
+              Form field name for the file (see the docs page)
+              <input value={field} onInput={(e) => setField(e.currentTarget.value)} />
+            </label>
+            <label>
+              <span>Other form fields, one <code>name=value</code> per line (see the docs page)</span>
+              <textarea aria-label="Other form fields" rows={3} style={{ fontFamily: "var(--mono)", minHeight: "4.5rem" }} value={formFields} onInput={(e) => setFormFields(e.currentTarget.value)} />
+            </label>
+          </>
         )}
         {(endpoint.request === "binary" || endpoint.request === "multipart") && (
           <p>
@@ -141,12 +171,29 @@ function CallForm(props: { endpoint: Endpoint; onBack: () => void }) {
             </label>
           ))}
         </fieldset>
+        {platform && (
+          <label>
+            Platform proxy
+            <input
+              value={proxy}
+              onInput={(e) => setProxy(e.currentTarget.value)}
+              onChange={(e) => {
+                try {
+                  localStorage.setItem(PROXY_KEY, e.currentTarget.value.trim());
+                } catch {
+                  // Private mode: the setting lasts for this page only.
+                }
+              }}
+            />
+          </label>
+        )}
         <p>
           <button type="submit" class="primary" disabled={busy || targets.size === 0 || missing.length > 0 || ((endpoint.request === "binary" || endpoint.request === "multipart") && !file)}>
             {busy ? "Sending…" : `Send to ${targets.size} environment${targets.size === 1 ? "" : "s"}`}
           </button>
         </p>
       </form>
+      <CurlView endpoint={endpoint} envs={environments.filter((e) => targets.has(e.id))} params={params} query={query} accept={accept} body={body} file={file} field={field} formFields={formFields} />
       {outcomes.map((o) => <OutcomeView key={o.env.id} outcome={o} endpoint={endpoint} />)}
     </div>
   );
@@ -177,7 +224,90 @@ function OutcomeView({ outcome, endpoint }: { outcome: Outcome; endpoint: Endpoi
   );
 }
 
-function buildOptions(endpoint: Endpoint, query: string, accept: string, body: string, file: File | null, field: string) {
+/** Http for the Platform APIs of one environment, through the local proxy. */
+function platformHttp(env: Environment, proxy: string): Http {
+  const target = platformTarget(env, platformRootOf);
+  if ("error" in target) throw new Error(target.error);
+  return new Http(proxy.trim().replace(/\/+$/, ""), target.token, undefined, env.readOnly === true, { headers: { "X-DMM-Target": target.root } });
+}
+
+interface CurlProps {
+  endpoint: Endpoint;
+  envs: Environment[];
+  params: Record<string, string>;
+  query: string;
+  accept: string;
+  body: string;
+  file: File | null;
+  field: string;
+  formFields: string;
+}
+
+/** The call as curl, per environment; tokens stay shell variables, never the real value. */
+function CurlView(props: CurlProps) {
+  const { endpoint } = props;
+  const [copied, setCopied] = useState("");
+  if (props.envs.length === 0) return null;
+  const commands = props.envs.map((env) => {
+    try {
+      return { env, command: curlCommand(curlInput(props, env)) };
+    } catch (error) {
+      return { env, error: error instanceof Error ? error.message : String(error) };
+    }
+  });
+  const variable = endpoint.api === "Platform API" ? "DT_PLATFORM_TOKEN" : "DT_API_TOKEN";
+  return (
+    <details class="api-curl">
+      <summary>Copy as curl</summary>
+      <p class="muted">
+        Set the token first, e.g. <code>read -rs {variable}</code>; the command never contains it.
+      </p>
+      {commands.map((c) => (
+        <div key={c.env.id}>
+          <h4>
+            {c.env.name}{" "}
+            {"command" in c && (
+              <button type="button" onClick={() => void navigator.clipboard.writeText(c.command ?? "").then(() => setCopied(c.env.id))}>
+                {copied === c.env.id ? "Copied" : "Copy"}
+              </button>
+            )}
+          </h4>
+          {"command" in c ? <pre class="json">{c.command}</pre> : <div class="notice bad">{c.error}</div>}
+        </div>
+      ))}
+    </details>
+  );
+}
+
+function curlInput(props: CurlProps, env: Environment): CurlInput {
+  const { endpoint } = props;
+  const platform = endpoint.api === "Platform API";
+  let root: string;
+  let auth: string;
+  if (platform) {
+    const target = platformTarget(env, platformRootOf);
+    if ("error" in target) throw new Error(target.error);
+    root = target.root;
+    auth = "Bearer $DT_PLATFORM_TOKEN";
+  } else {
+    root = parseEnvironmentUrl(env.url).apiRoot;
+    auth = `${authorization(env.token).split(" ")[0]} $DT_API_TOKEN`;
+  }
+  const url = new Http(root, "", undefined).url(fillPath(endpoint.path, props.params), parseQuery(props.query));
+  const input: CurlInput = { method: endpoint.method, url, authorization: auth, accept: props.accept };
+  const fileName = props.file?.name ?? "FILE";
+  if (endpoint.request === "json" && props.body.trim()) input.body = { kind: "json", text: props.body, contentType: "application/json" };
+  else if (endpoint.request === "text") input.body = { kind: "text", text: props.body, contentType: "text/plain; charset=utf-8" };
+  else if (endpoint.request === "binary") input.body = { kind: "binary", fileName, contentType: endpoint.contentType ?? "application/octet-stream" };
+  else if (endpoint.request === "multipart") input.body = { kind: "multipart", field: props.field.trim() || "file", fileName, fields: formFieldsOf(props.formFields) };
+  return input;
+}
+
+function formFieldsOf(text: string): Record<string, string> {
+  return Object.fromEntries(Object.entries(parseQuery(text)).map(([k, v]) => [k, String(v ?? "")]));
+}
+
+function buildOptions(endpoint: Endpoint, query: string, accept: string, body: string, file: File | null, field: string, formFields: string) {
   const options: { query: Query; accept: string; body?: unknown; contentType?: string } = { query: parseQuery(query), accept };
   if (endpoint.request === "json" && body.trim()) {
     try {
@@ -193,6 +323,7 @@ function buildOptions(endpoint: Endpoint, query: string, accept: string, body: s
     options.contentType = endpoint.contentType;
   } else if (endpoint.request === "multipart" && file) {
     const form = new FormData();
+    for (const [name, value] of Object.entries(formFieldsOf(formFields))) form.append(name, value);
     form.append(field.trim() || "file", file, file.name);
     options.body = form;
   }

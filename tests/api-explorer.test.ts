@@ -2,7 +2,8 @@ import { execFileSync } from "node:child_process";
 import { describe, expect, it, vi } from "vitest";
 import { ENDPOINTS } from "../src/api/catalog";
 import { Http } from "../src/api/http";
-import { fillPath, parseQuery, pathParameters } from "../src/api/explorer";
+import { platformRootOf } from "../src/api/environment";
+import { curlCommand, fillPath, parseQuery, pathParameters, platformTarget, shellQuote } from "../src/api/explorer";
 
 const ROOT = "https://t.live.dynatrace.com";
 
@@ -24,8 +25,13 @@ describe("endpoint catalogue", () => {
     const keys = ENDPOINTS.map((e) => `${e.method} ${e.path}`);
     expect(new Set(keys).size).toBe(keys.length);
     for (const e of ENDPOINTS) {
-      expect(e.path).toMatch(/^\/api\/(v1|v2|config\/v1)\//);
-      expect(e.docs).toMatch(/^https:\/\/docs\.dynatrace\.com\//);
+      if (e.api === "Platform API") {
+        expect(e.path).toMatch(/^\/platform\//);
+        expect(e.docs).toMatch(/^https:\/\/(developer\.dynatrace\.com\/|www\.npmjs\.com\/package\/@dynatrace-sdk\/)/);
+      } else {
+        expect(e.path).toMatch(/^\/api\/(v1|v2|config\/v1)\//);
+        expect(e.docs).toMatch(/^https:\/\/docs\.dynatrace\.com\//);
+      }
       expect(e.accept.length).toBeGreaterThan(0);
     }
   });
@@ -35,7 +41,7 @@ describe("endpoint catalogue", () => {
     const tables = readdirSync("docs/api").map((f) => readFileSync(`docs/api/${f}`, "utf8")).join("\n");
     const invented = ENDPOINTS.filter((e) => !tables.includes(e.path) && !tables.includes(e.path.replace(/^\/api/, "")));
     expect(invented.map((e) => e.path)).toEqual([]);
-    expect(ENDPOINTS.some((e) => e.path.includes("/slos/evaluation"))).toBe(false);
+    expect(ENDPOINTS.some((e) => e.api !== "Platform API" && e.path.includes("/slos/evaluation"))).toBe(false);
   });
 
   it("covers what DMM's own screens call, downloads and the non-JSON bodies", () => {
@@ -46,6 +52,14 @@ describe("endpoint catalogue", () => {
     expect(installer?.accept[0]).toBe("application/octet-stream");
     expect(ENDPOINTS.find((e) => e.path === "/api/v2/otlp/v1/traces")?.contentType).toBe("application/x-protobuf");
     expect(ENDPOINTS.find((e) => e.path === "/api/v1/time")?.accept[0]).toBe("text/plain");
+  });
+
+  it("includes the Platform APIs, and /platform/ paths only as Platform rows", () => {
+    const platform = ENDPOINTS.filter((e) => e.api === "Platform API");
+    expect(platform.length).toBeGreaterThan(600);
+    expect(ENDPOINTS.filter((e) => e.path.startsWith("/platform/") && e.api !== "Platform API")).toEqual([]);
+    expect(platform.some((e) => e.method === "POST" && e.path === "/platform/storage/query/v1/query:execute")).toBe(true);
+    expect(platform.find((e) => e.method === "GET" && e.path === "/platform/document/v1/documents")?.scope).toMatch(/document:documents:read/);
   });
 });
 
@@ -59,6 +73,46 @@ describe("explorer form helpers", () => {
     expect(parseQuery("pageSize=10\n\n  entitySelector = type(\"HOST\"),tag(a=b)\n")).toEqual({ pageSize: "10", entitySelector: 'type("HOST"),tag(a=b)' });
     expect(() => parseQuery("broken")).toThrow(/name=value/);
     expect(() => parseQuery("a=1\na=2")).toThrow(/twice/);
+  });
+});
+
+describe("platform target and curl", () => {
+  it("derives the platform domain for SaaS only, and takes an entered one", () => {
+    expect(platformRootOf({ url: "abc12345" })).toBe("https://abc12345.apps.dynatrace.com");
+    expect(platformRootOf({ url: "https://abc12345.live.dynatrace.com/ui/hosts" })).toBe("https://abc12345.apps.dynatrace.com");
+    expect(platformRootOf({ url: "https://abc12345.apps.dynatrace.com" })).toBe("https://abc12345.apps.dynatrace.com");
+    expect(platformRootOf({ url: "https://managed.example.com/e/1234" })).toBeUndefined();
+    expect(platformRootOf({ url: "https://abc.sprint.dynatracelabs.com" })).toBeUndefined();
+    expect(platformRootOf({ url: "x", platformUrl: " abc.sprint.apps.dynatracelabs.com/platform/ " })).toBe("https://abc.sprint.apps.dynatracelabs.com");
+    expect(() => platformRootOf({ url: "x", platformUrl: "http://abc.example.com" })).toThrow(/https/);
+  });
+
+  it("uses the platform token, or the main token only when it is a platform token", () => {
+    expect(platformTarget({ url: "abc12345", token: "dt0c01.A", platformToken: " dt0s16.B " }, platformRootOf)).toEqual({ root: "https://abc12345.apps.dynatrace.com", token: "dt0s16.B" });
+    expect(platformTarget({ url: "abc12345", token: "dt0s16.A" }, platformRootOf)).toEqual({ root: "https://abc12345.apps.dynatrace.com", token: "dt0s16.A" });
+    expect(platformTarget({ url: "abc12345", token: "dt0c01.A" }, platformRootOf)).toEqual({ error: expect.stringMatching(/platform token/) });
+    expect(platformTarget({ url: "https://m.example.com/e/1", token: "dt0s16.A" }, platformRootOf)).toEqual({ error: expect.stringMatching(/Managed/) });
+  });
+
+  it("quotes for the shell and never contains the token", () => {
+    expect(shellQuote("it's")).toBe(`'it'\\''s'`);
+    const json = curlCommand({ method: "POST", url: "https://a.apps.dynatrace.com/platform/storage/query/v1/query:execute?x=1", authorization: "Bearer $DT_PLATFORM_TOKEN", accept: "application/json", body: { kind: "json", text: '{"query":"fetch logs"}', contentType: "application/json" } });
+    expect(json).toBe(
+      [
+        "curl -sS -X POST 'https://a.apps.dynatrace.com/platform/storage/query/v1/query:execute?x=1' \\",
+        '  -H "Authorization: Bearer $DT_PLATFORM_TOKEN" \\',
+        "  -H 'Accept: application/json' \\",
+        "  -H 'Content-Type: application/json' \\",
+        "  --data-binary @- <<'DMM_BODY'",
+        '{"query":"fetch logs"}',
+        "DMM_BODY",
+      ].join("\n"),
+    );
+    const clash = curlCommand({ method: "POST", url: "u", authorization: "a", accept: "b", body: { kind: "text", text: "DMM_BODY", contentType: "text/plain" } });
+    expect(clash).toMatch(/<<'DMM_BODY_'\nDMM_BODY\nDMM_BODY_$/);
+    const multi = curlCommand({ method: "POST", url: "u", authorization: "a", accept: "b", body: { kind: "multipart", field: "content", fileName: "my file.json", fields: { name: "x'y", type: "dashboard" } } });
+    expect(multi).toContain(`--form-string 'name=x'\\''y'`);
+    expect(multi).toContain(`-F 'content=@my file.json'`);
   });
 });
 
@@ -107,6 +161,16 @@ describe("Http.call", () => {
   it("throws the usual explained error on failure", async () => {
     const { http: h } = http(new Response(JSON.stringify({ error: { message: "Token is missing required scope" } }), { status: 403 }));
     await expect(h.call("GET", "/api/v2/x")).rejects.toThrow(/required scope/);
+  });
+
+  it("sends platform calls as Bearer with the proxy target, whatever the token looks like", async () => {
+    const fetchMock = vi.fn(async () => new Response("{}", { headers: { "Content-Type": "application/json" } }));
+    const h = new Http("http://127.0.0.1:8790", "eyJ.oauth", fetchMock as unknown as typeof fetch, false, { headers: { "X-DMM-Target": "https://a.apps.dynatrace.com" } });
+    await h.call("GET", "/platform/document/v1/documents");
+    const [url, init] = sent(fetchMock);
+    expect(url).toBe("http://127.0.0.1:8790/platform/document/v1/documents");
+    expect(init.headers.Authorization).toBe("Bearer eyJ.oauth");
+    expect(init.headers["X-DMM-Target"]).toBe("https://a.apps.dynatrace.com");
   });
 
   it("refuses changes in the read-only demo", async () => {

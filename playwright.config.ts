@@ -10,6 +10,8 @@ export default defineConfig({
   use: { baseURL: "http://localhost:4173", trace: "retain-on-failure", ...devices["Desktop Chrome"], viewport: { width: 1280, height: 800 } },
   webServer: [
     { command: "node mock/server.mjs 8787", url: "http://localhost:8787/e/production/api/v2/metrics", ignoreHTTPSErrors: true, reuseExistingServer: !process.env.CI, stdout: "ignore" },
+    // Platform calls: the mock's tenants stand in for *.apps.dynatrace.com.
+    { command: "node scripts/platform-proxy.mjs --port 8797 --allow http://localhost:8787/e/production --allow http://localhost:8787/e/development", url: "http://127.0.0.1:8797/platform/", reuseExistingServer: !process.env.CI, stdout: "ignore" },
     { command: "npx vite preview --port 4173 --strictPort", url: "http://localhost:4173", reuseExistingServer: !process.env.CI },
   ],
 });

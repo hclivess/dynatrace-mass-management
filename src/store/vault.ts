@@ -15,6 +15,10 @@ export interface Environment {
   token: string;
   /** The public Playground demo: DMM refuses every change, whatever the token allows. */
   readOnly?: boolean;
+  /** Platform domain (https://<tenant>.apps.dynatrace.com); derived for SaaS when empty. */
+  platformUrl?: string;
+  /** Platform token or OAuth bearer token for the Platform APIs, when `token` is a classic one. */
+  platformToken?: string;
 }
 
 export interface SealedVault {
@@ -151,11 +155,19 @@ function validate(value: unknown): Environment[] {
   if (!Array.isArray(value)) throw new Error("Expected a list of environments.");
   return value.map((env, i) => {
     if (!isRecord(env)) throw new Error(`Entry ${i + 1} is not an environment.`);
-    const { id, name, url, token, readOnly } = env;
+    const { id, name, url, token, readOnly, platformUrl, platformToken } = env;
     if (typeof name !== "string" || typeof url !== "string" || typeof token !== "string") {
       throw new Error(`Entry ${i + 1} needs "name", "url" and "token".`);
     }
-    return { id: typeof id === "string" && id ? id : newId(), name, url, token, ...(readOnly === true ? { readOnly } : {}) };
+    return {
+      id: typeof id === "string" && id ? id : newId(),
+      name,
+      url,
+      token,
+      ...(readOnly === true ? { readOnly } : {}),
+      ...(typeof platformUrl === "string" && platformUrl ? { platformUrl } : {}),
+      ...(typeof platformToken === "string" && platformToken ? { platformToken } : {}),
+    };
   });
 }
 

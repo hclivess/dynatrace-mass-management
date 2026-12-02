@@ -200,3 +200,44 @@ test("API explorer calls any endpoint on several environments, JSON and binary",
   const [file] = await Promise.all([app.waitForEvent("download"), app.locator(".api-outcome").getByRole("button", { name: "Download" }).click()]);
   expect(file.suggestedFilename()).toMatch(/\.zip$/);
 });
+
+test("API explorer sends Platform calls through the local proxy and offers curl", async ({ app, request }) => {
+  // The mock's platform paths refuse cross-site preflights, as *.apps.dynatrace.com does.
+  const preflight = await request.fetch(`${MOCK}/production/platform/document/v1/documents`, { method: "OPTIONS", headers: { Origin: "http://localhost:4173", "Access-Control-Request-Method": "GET" } });
+  expect(preflight.status()).toBe(403);
+
+  await withEnvironments(app, [
+    { ...ENVIRONMENTS[0]!, platformUrl: `${MOCK}/production`, platformToken: "dt0s16.MOCK.production" },
+    ENVIRONMENTS[1]!,
+    { ...ENVIRONMENTS[2]!, platformUrl: `${MOCK}/development` },
+  ]);
+  // The e2e proxy (playwright.config.ts) listens on 8797, not the default 8790.
+  await app.addInitScript(() => localStorage.setItem("dmm.platformProxy", "http://127.0.0.1:8797"));
+  await app.goto("/#/api");
+  await app.getByPlaceholder("Filter…").fill("List all documents accessible to you");
+  await app.locator("tbody tr").first().click();
+  await expect(app.locator(".notice", { hasText: "npm run proxy" })).toBeVisible();
+  await app.getByRole("checkbox", { name: "Staging" }).check();
+  await app.getByRole("checkbox", { name: "Development" }).check();
+  await app.getByRole("button", { name: "Send to 3 environments" }).click();
+  await expect(app.locator(".api-outcome")).toHaveCount(3);
+  await expect(app.locator(".api-outcome", { hasText: "Production" })).toContainText("Plant overview");
+  await expect(app.locator(".api-outcome", { hasText: "Development" })).toContainText("development-doc-1");
+  await expect(app.locator(".api-outcome", { hasText: "Staging" })).toContainText("No platform URL");
+
+  await app.getByText("Copy as curl").click();
+  const curl = app.locator(".api-curl");
+  await expect(curl).toContainText(`curl -sS -X GET '${MOCK}/production/platform/document/v1/documents'`);
+  await expect(curl).toContainText('-H "Authorization: Bearer $DT_PLATFORM_TOKEN"');
+  await expect(curl).not.toContainText("MOCK.production");
+});
+
+test("API explorer explains a stopped proxy", async ({ app }) => {
+  await withEnvironments(app, [{ ...ENVIRONMENTS[0]!, platformUrl: `${MOCK}/production`, platformToken: "dt0s16.MOCK.production" }]);
+  await app.goto("/#/api");
+  await app.getByPlaceholder("Filter…").fill("List all documents accessible to you");
+  await app.locator("tbody tr").first().click();
+  await app.getByLabel("Platform proxy").fill("http://127.0.0.1:8799");
+  await app.getByRole("button", { name: "Send to 1 environment" }).click();
+  await expect(app.locator(".api-outcome")).toContainText("Cannot reach the DMM platform proxy at http://127.0.0.1:8799");
+});

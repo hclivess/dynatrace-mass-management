@@ -50,6 +50,8 @@ export class Http {
     private readonly token: string,
     private readonly fetchImpl: typeof fetch = globalThis.fetch.bind(globalThis),
     readonly readOnly = false,
+    /** Platform calls: always Bearer (OAuth tokens have no dt0s prefix), plus the proxy's target header. */
+    private readonly platform?: { headers: Record<string, string> },
   ) {}
 
   url(path: string, query?: Query): string {
@@ -105,7 +107,8 @@ export class Http {
           method,
           signal,
           headers: {
-            Authorization: authorization(this.token),
+            ...this.platform?.headers,
+            Authorization: this.platform ? `Bearer ${this.token}` : authorization(this.token),
             Accept: options.accept ?? "application/json",
             ...(options.body === undefined || options.body instanceof FormData ? {} : { "Content-Type": contentTypeOf(options) }),
           },
