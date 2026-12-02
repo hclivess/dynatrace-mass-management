@@ -30,8 +30,8 @@ createServer((req, res) => {
     } catch {
       body = undefined;
     }
-    const result = handle(req.method, req.url, req.headers.authorization, body);
-    res.writeHead(result.status, { "Content-Type": "application/json", "Access-Control-Allow-Origin": origin, "Access-Control-Expose-Headers": "*", Vary: "Origin" });
-    res.end(result.body === undefined ? "" : JSON.stringify(result.body));
+    const result = handle(req.method, req.url, req.headers.authorization, body, req.headers.accept);
+    res.writeHead(result.status, { "Content-Type": result.type ?? "application/json", "Access-Control-Allow-Origin": origin, "Access-Control-Expose-Headers": "*", Vary: "Origin" });
+    res.end(result.body === undefined ? "" : result.type ? Buffer.from(result.body) : JSON.stringify(result.body));
   });
 }).listen(PORT, () => console.log(`Mock Dynatrace on http://localhost:${PORT}/e/{production,staging,development}`));

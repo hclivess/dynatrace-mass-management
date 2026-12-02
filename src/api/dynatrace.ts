@@ -1,4 +1,4 @@
-import { Http, isPlatformToken, type Query } from "./http";
+import { ApiError, Http, isPlatformToken, type Query } from "./http";
 import type * as T from "./types";
 
 /**
@@ -266,7 +266,83 @@ export class Dynatrace {
   }
 
   deleteExtensionVersion(name: string, version: string): Promise<unknown> {
-    return this.http.delete(`/api/v2/extensions/${encodeURIComponent(name)}/${encodeURIComponent(version)}`);
+    return this.http.delete(extensionPath(name, version));
+  }
+
+  /** Properties of one version (Accept: application/json). */
+  extension(name: string, version: string, signal?: AbortSignal): Promise<T.ExtensionDetails> {
+    return this.http.get(extensionPath(name, version), {}, signal);
+  }
+
+  /** The version's zip as uploaded (same path, Accept: application/octet-stream). */
+  downloadExtension(name: string, version: string, signal?: AbortSignal): Promise<Blob> {
+    return this.http.download(extensionPath(name, version), {}, signal);
+  }
+
+  /** Uploads a signed extension zip; validateOnly checks it without installing. */
+  uploadExtension(zip: Blob, validateOnly = false): Promise<T.ExtensionDetails> {
+    return this.http.post("/api/v2/extensions", zip, { validateOnly });
+  }
+
+  extensionSchema(name: string, version: string, signal?: AbortSignal): Promise<unknown> {
+    return this.http.get(`${extensionPath(name, version)}/schema`, {}, signal);
+  }
+
+  /** The active version, or null when the extension is not enabled (404). */
+  async extensionEnvironmentConfig(name: string, signal?: AbortSignal): Promise<{ version: string } | null> {
+    try {
+      return await this.http.get<{ version: string }>(`${extensionPath(name)}/environmentConfiguration`, {}, signal);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) return null;
+      throw error;
+    }
+  }
+
+  /** Enables the extension with this version (POST) or switches the active version (PUT). */
+  activateExtensionVersion(name: string, version: string, enabled: boolean): Promise<{ version: string }> {
+    const path = `${extensionPath(name)}/environmentConfiguration`;
+    return enabled ? this.http.put(path, { version }) : this.http.post(path, { version });
+  }
+
+  deactivateExtension(name: string): Promise<unknown> {
+    return this.http.delete(`${extensionPath(name)}/environmentConfiguration`);
+  }
+
+  extensionConfig(name: string, id: string, signal?: AbortSignal): Promise<{ objectId?: string; scope?: string; value?: unknown }> {
+    return this.http.get(`${extensionPath(name)}/monitoringConfigurations/${encodeURIComponent(id)}`, {}, signal);
+  }
+
+  extensionConfigStatus(name: string, id: string, signal?: AbortSignal): Promise<{ status?: string; timestamp?: number }> {
+    return this.http.get(`${extensionPath(name)}/monitoringConfigurations/${encodeURIComponent(id)}/status`, {}, signal);
+  }
+
+  createExtensionConfigs(name: string, configs: { scope: string; value: unknown }[]): Promise<unknown> {
+    return this.http.post(`${extensionPath(name)}/monitoringConfigurations`, configs);
+  }
+
+  updateExtensionConfig(name: string, id: string, value: unknown): Promise<unknown> {
+    return this.http.put(`${extensionPath(name)}/monitoringConfigurations/${encodeURIComponent(id)}`, { value });
+  }
+
+  deleteExtensionConfig(name: string, id: string): Promise<void> {
+    return this.http.delete(`${extensionPath(name)}/monitoringConfigurations/${encodeURIComponent(id)}`);
+  }
+
+  async extensionSchemaVersions(signal?: AbortSignal): Promise<string[]> {
+    return (await this.http.get<{ versions?: string[] }>("/api/v2/extensions/schemas", {}, signal)).versions ?? [];
+  }
+
+  async extensionSchemaFiles(schemaVersion: string, signal?: AbortSignal): Promise<string[]> {
+    return (await this.http.get<{ files?: string[] }>(`/api/v2/extensions/schemas/${encodeURIComponent(schemaVersion)}`, {}, signal)).files ?? [];
+  }
+
+  /** All files of one schema version as a zip (Accept: application/octet-stream). */
+  downloadExtensionSchemas(schemaVersion: string, signal?: AbortSignal): Promise<Blob> {
+    return this.http.download(`/api/v2/extensions/schemas/${encodeURIComponent(schemaVersion)}`, {}, signal);
+  }
+
+  extensionSchemaFile(schemaVersion: string, fileName: string, signal?: AbortSignal): Promise<unknown> {
+    return this.http.get(`/api/v2/extensions/schemas/${encodeURIComponent(schemaVersion)}/${encodeURIComponent(fileName)}`, {}, signal);
   }
 
   // ------------------------------------------------------------------ audit
@@ -373,4 +449,9 @@ export class Dynatrace {
   raw<R = unknown>(method: string, path: string, query?: Query, body?: unknown): Promise<R> {
     return this.http.request<R>(method, path, { query, body });
   }
+}
+
+/** /api/v2/extensions/<name>[/<version>], each part URL-encoded (names hold a colon: custom:…). */
+function extensionPath(name: string, version?: string): string {
+  return `/api/v2/extensions/${encodeURIComponent(name)}${version === undefined ? "" : `/${encodeURIComponent(version)}`}`;
 }

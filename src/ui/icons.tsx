@@ -19,6 +19,7 @@ const PATHS: Record<string, string> = {
   vulnerabilities: "M12 3l8 4v5c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V7zM12 8v5M12 16h.01",
   tokens: "M15 7a4 4 0 11-3.5 6L4 20.5V17h3v-3h3l1.5-1.5A4 4 0 0115 7zM16 10h.01",
   audit: "M9 4h6v3H9zM7 5H5v16h14V5h-2M8 12h8M8 16h5",
+  api: "M8 6l-6 6 6 6M16 6l6 6-6 6M14 4l-4 16",
   environments: "M12 3l9 5-9 5-9-5zM3 13l9 5 9-5",
   sun: "M12 4V2M12 22v-2M4 12H2M22 12h-2M5.6 5.6L4.2 4.2M19.8 19.8l-1.4-1.4M5.6 18.4l-1.4 1.4M19.8 4.2l-1.4 1.4M12 7a5 5 0 100 10 5 5 0 000-10z",
   moon: "M20 14.5A8 8 0 019.5 4 8 8 0 1020 14.5z",

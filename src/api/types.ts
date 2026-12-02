@@ -197,6 +197,15 @@ export interface Extension {
   active?: boolean;
 }
 
+/** GET /api/v2/extensions/{name}/{version} as JSON, and the answer to an upload. */
+export interface ExtensionDetails extends Extension {
+  fileHash?: string;
+  minDynatraceVersion?: string;
+  minEECVersion?: string;
+  featureSets?: string[];
+  variables?: string[];
+}
+
 export interface AuditEntry {
   logId: string;
   eventType: string;

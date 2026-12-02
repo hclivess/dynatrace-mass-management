@@ -6,6 +6,7 @@ import { Hosts } from "./Hosts";
 import { ActiveGates, Extensions, NetworkZones, Synthetic } from "./Infrastructure";
 import { Metrics } from "./Metrics";
 import { Audit, Logs, Releases, Tokens } from "./Operations";
+import { Api } from "./Api";
 import { Overview } from "./Overview";
 import { Problems } from "./Problems";
 import { Slos, Vulnerabilities } from "./Reliability";
@@ -42,5 +43,6 @@ export const PAGES: PageDef[] = [
   { path: "/extensions", icon: "extensions", label: "Extensions", group: "Configuration", component: Extensions, scopes: ["extensions.read"] },
   { path: "/vulnerabilities", icon: "vulnerabilities", label: "Vulnerabilities", group: "Security", component: Vulnerabilities, scopes: ["securityProblems.read"] },
   { path: "/tokens", icon: "tokens", label: "API tokens", group: "Security", component: Tokens, scopes: ["apiTokens.read"] },
+  { path: "/api", icon: "api", label: "API explorer", group: "Configuration", component: Api },
   { path: "/audit", icon: "audit", label: "Audit log", group: "Security", component: Audit, scopes: ["auditLogs.read"] },
 ];

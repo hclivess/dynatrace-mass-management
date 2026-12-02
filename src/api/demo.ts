@@ -41,9 +41,9 @@ export const demoFetch: typeof fetch = async (input, init) => {
   const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
   // A little latency so loading states are visible, as with a real tenant.
   await new Promise((r) => setTimeout(r, 120 + Math.random() * 180));
-  const result = handle(init?.method ?? "GET", url.pathname + url.search, headers.get("Authorization") ?? undefined, body);
-  return new Response(result.body === undefined ? null : JSON.stringify(result.body), {
+  const result = handle(init?.method ?? "GET", url.pathname + url.search, headers.get("Authorization") ?? undefined, body, headers.get("Accept") ?? undefined);
+  return new Response(result.body === undefined ? null : result.type ? (result.body as Uint8Array<ArrayBuffer>) : JSON.stringify(result.body), {
     status: result.status,
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": result.type ?? "application/json" },
   });
 };

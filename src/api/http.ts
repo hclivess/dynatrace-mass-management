@@ -18,8 +18,20 @@ export type Query = Record<string, string | number | boolean | undefined | null>
 
 export interface RequestOptions {
   query?: Query;
+  /** Sent as JSON, or as-is when it is a Blob (an extension zip). */
   body?: unknown;
   signal?: AbortSignal;
+  /** Accept header; defaults to JSON. */
+  accept?: string;
+  /** Content-Type for a string body sent as-is (metric lines, log text); without it a string is JSON. */
+  contentType?: string;
+}
+
+/** What any endpoint answered: parsed JSON, text (CSV, plain), or a Blob for binaries. */
+export interface CallResult {
+  status: number;
+  contentType: string;
+  body: unknown;
 }
 
 export interface Page<T> {
@@ -49,6 +61,37 @@ export class Http {
   }
 
   async request<T>(method: string, path: string, options: RequestOptions = {}): Promise<T> {
+    return parse<T>(await this.send(method, path, options), method, path);
+  }
+
+  /** A binary GET (an extension zip): errors are explained like any other call. */
+  async download(path: string, query?: Query, signal?: AbortSignal): Promise<Blob> {
+    const response = await this.send("GET", path, { query, signal, accept: "application/octet-stream" });
+    if (!response.ok) return parse<never>(response, "GET", path);
+    return response.blob();
+  }
+
+  /** Any endpoint, any payload: the API page. Errors throw ApiError like every other call. */
+  async call(method: string, path: string, options: RequestOptions = {}): Promise<CallResult> {
+    const response = await this.send(method, path, options);
+    if (!response.ok) return parse<never>(response, method, path);
+    const contentType = response.headers.get("Content-Type") ?? "";
+    if (isText(contentType) || (!contentType && options.accept !== "application/octet-stream")) {
+      const text = await response.text();
+      let body: unknown = text;
+      if (/json/i.test(contentType) && text) {
+        try {
+          body = JSON.parse(text);
+        } catch {
+          body = text;
+        }
+      }
+      return { status: response.status, contentType, body };
+    }
+    return { status: response.status, contentType, body: await response.blob() };
+  }
+
+  private async send(method: string, path: string, options: RequestOptions): Promise<Response> {
     const url = this.url(path, options.query);
     if (this.readOnly && method !== "GET" && !path.endsWith("/apiTokens/lookup")) {
       throw new ApiError("This is the public read-only demo, so changes are switched off. Add your own environment to make changes.", 0);
@@ -63,10 +106,10 @@ export class Http {
           signal,
           headers: {
             Authorization: authorization(this.token),
-            Accept: "application/json",
-            ...(options.body === undefined ? {} : { "Content-Type": "application/json; charset=utf-8" }),
+            Accept: options.accept ?? "application/json",
+            ...(options.body === undefined || options.body instanceof FormData ? {} : { "Content-Type": contentTypeOf(options) }),
           },
-          body: options.body === undefined ? undefined : JSON.stringify(options.body),
+          body: options.body === undefined ? undefined : options.body instanceof Blob || options.body instanceof FormData || isRawText(options) ? (options.body as BodyInit) : JSON.stringify(options.body),
         });
       } catch (error) {
         if (options.signal?.aborted) throw error;
@@ -81,7 +124,7 @@ export class Http {
         await sleep(retryDelay(response, attempt), options.signal);
         continue;
       }
-      return parse<T>(response, method, path);
+      return response;
     }
   }
 
@@ -131,6 +174,19 @@ export function authorization(token: string): string {
 
 export function isPlatformToken(token: string): boolean {
   return /^dt0s\d{2}\./.test(token.trim());
+}
+
+function isRawText(options: RequestOptions): boolean {
+  return typeof options.body === "string" && options.contentType !== undefined;
+}
+
+function contentTypeOf(options: RequestOptions): string {
+  if (options.body instanceof Blob) return options.contentType ?? "application/octet-stream";
+  return isRawText(options) ? options.contentType! : "application/json; charset=utf-8";
+}
+
+function isText(contentType: string): boolean {
+  return /json|text\/|csv|xml|javascript/i.test(contentType);
 }
 
 async function parse<T>(response: Response, method: string, path: string): Promise<T> {

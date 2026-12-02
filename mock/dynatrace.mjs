@@ -146,7 +146,7 @@ function series(seed, points = 96) {
   return { timestamps, values };
 }
 
-function route(e, method, path, url, body) {
+function route(e, method, path, url, body, accept) {
   const ok = (data, status = 200) => ({ status, body: data });
 
   if (method === "POST" && path === "/api/v2/apiTokens/lookup") {
@@ -260,7 +260,37 @@ function route(e, method, path, url, body) {
   }
   if (method === "GET" && path === "/api/v2/activeGates") return ok({ activeGates: e.activeGates });
   if (method === "GET" && path === "/api/v2/networkZones") return ok({ networkZones: [{ id: "default", description: "Default zone", numOfOneAgentsUsing: e.hosts.length, numOfConfiguredActiveGates: 2 }, { id: "eu.prague", description: "Prague data centre", alternativeZones: ["default"], numOfOneAgentsUsing: 0, numOfConfiguredActiveGates: 0 }] });
-  if (method === "GET" && path === "/api/v2/extensions") return ok(page([{ extensionName: "com.dynatrace.extension.snmp-generic", version: "2.4.1", author: { name: "Dynatrace" } }, { extensionName: "custom:com.example.queue-depth", version: "1.0.3", author: { name: "Platform team" } }], "extensions", url));
+  e.extensions ??= [{ extensionName: "com.dynatrace.extension.snmp-generic", version: "2.4.1", author: { name: "Dynatrace" }, active: true }, { extensionName: "custom:com.example.queue-depth", version: "1.0.3", author: { name: "Platform team" }, active: true }];
+  if (method === "GET" && path === "/api/v2/extensions") return ok(page(e.extensions, "extensions", url));
+  if (method === "POST" && path === "/api/v2/extensions") {
+    // The mock cannot read the zip; every upload is the same sample extension.
+    const uploaded = { extensionName: "custom:com.example.uploaded", version: "1.0.0", author: { name: "You" }, active: false, minDynatraceVersion: "1.330" };
+    if (url.searchParams.get("validateOnly") !== "true" && !e.extensions.some((x) => x.extensionName === uploaded.extensionName)) e.extensions.push(uploaded);
+    return ok(uploaded, 201);
+  }
+  const extension = path.match(/^\/api\/v2\/extensions\/([^/]+)(?:\/([^/]+))?(?:\/([^/]+))?$/);
+  if (extension && extension[1] !== "schemas") {
+    const name = decodeURIComponent(extension[1]);
+    const versions = e.extensions.filter((x) => x.extensionName === name);
+    if (!versions.length) return { status: 404, body: { error: { code: 404, message: `Extension ${name} not found` } } };
+    const [, , second, third] = extension;
+    if (!second && method === "GET") return ok(page(versions, "extensions", url));
+    if (second === "environmentConfiguration") {
+      const active = versions.find((x) => x.active);
+      if (method === "GET") return active ? ok({ version: active.version }) : { status: 404, body: { error: { code: 404, message: "No active environment configuration" } } };
+      if (method === "DELETE") { versions.forEach((x) => (x.active = false)); return ok({ version: active?.version }); }
+      versions.forEach((x) => (x.active = x.version === body?.version));
+      return ok({ version: body?.version });
+    }
+    if (second === "monitoringConfigurations" && !third && method === "GET") return ok(page([{ objectId: `cfg-${name}`, value: { enabled: true, description: "Sample configuration" } }], "items", url));
+    const version = versions.find((x) => x.version === decodeURIComponent(second ?? ""));
+    if (version && !third && method === "GET") {
+      // Like Dynatrace, Accept: application/octet-stream downloads the zip; anything else is JSON.
+      if (accept === "application/octet-stream") return { status: 200, body: EMPTY_ZIP, type: "application/octet-stream" };
+      return ok({ ...version, fileHash: "0".repeat(64), minDynatraceVersion: "1.330", featureSets: [] });
+    }
+    if (version && !third && method === "DELETE") { e.extensions.splice(e.extensions.indexOf(version), 1); return ok(version); }
+  }
   if (method === "GET" && path === "/api/v2/auditlogs") return ok(page(e.settings.slice(0, 8).map((s, i) => ({ logId: `log-${i}`, eventType: i % 3 ? "UPDATE" : "CREATE", category: "CONFIG", entityId: s.schemaId, user: "ops@example.com", timestamp: now - i * 3 * HOUR, success: true })), "auditLogs", url));
   if (method === "GET" && path === "/api/v2/releases") return ok(page([{ name: "checkout", product: "shop", version: "4.2.0", stage: e.name, instances: [{}, {}, {}], problemCount: 1, securityVulnerabilitiesCount: 2 }, { name: "search", product: "shop", version: "2.18.3", stage: e.name, instances: [{}, {}], problemCount: 0, securityVulnerabilitiesCount: 0 }], "releases", url));
   if (method === "GET" && path === "/api/v2/logs/search") return ok({ results: e.problems.map((p, i) => ({ timestamp: p.startTime, status: "ERROR", content: `${p.rootCauseEntity.name} worker-${i}: request failed after 3 retries (upstream timeout)` })) });
@@ -274,6 +304,8 @@ function route(e, method, path, url, body) {
 }
 
 const TOKEN = /^(dt0c01\.MOCK|dt0s16\.MOCK)/;
+/** The smallest valid zip (end-of-central-directory record only): what a download returns. */
+const EMPTY_ZIP = new Uint8Array([0x50, 0x4b, 0x05, 0x06, ...new Array(18).fill(0)]);
 
 /**
  * Answers one request. `path` starts with /e/<environment>/api/…; follow-up pages carry only
@@ -285,7 +317,7 @@ export function createMock() {
     staging: makeEnvironment("staging", 9, 2),
     development: makeEnvironment("development", 5, 3),
   };
-  return function handle(method, href, authorization, body) {
+  return function handle(method, href, authorization, body, accept) {
     const url = new URL(href, "http://mock.invalid");
     const nextPageKey = url.searchParams.get("nextPageKey");
     if (nextPageKey) {
@@ -297,7 +329,7 @@ export function createMock() {
     if (!env) return { status: 404, body: { error: { code: 404, message: "Unknown environment" } } };
     if (!TOKEN.test((authorization ?? "").replace(/^(Api-Token|Bearer) /, ""))) return { status: 401, body: { error: { code: 401, message: "Missing or invalid token" } } };
     try {
-      return route(env, method, match[2], url, body);
+      return route(env, method, match[2], url, body, accept);
     } catch (error) {
       return { status: 500, body: { error: { code: 500, message: String(error) } } };
     }

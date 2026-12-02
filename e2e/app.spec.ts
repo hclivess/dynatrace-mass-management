@@ -164,3 +164,39 @@ test("a personal token is told which pages it cannot open, instead of a 403", as
   await app.getByRole("link", { name: "Hosts" }).click();
   await expect(app.locator("tbody tr")).toHaveCount(24);
 });
+
+test("downloads an extension's zip and uploads one after Dynatrace validates it", async ({ app }) => {
+  await withEnvironments(app);
+  await app.goto("/#/extensions");
+  const row = app.locator("tbody tr", { hasText: "custom:com.example.queue-depth" });
+  const [file] = await Promise.all([app.waitForEvent("download"), row.getByRole("button", { name: "Download" }).click()]);
+  expect(file.suggestedFilename()).toBe("custom_com.example.queue-depth-1.0.3.zip");
+  const [chooser] = await Promise.all([app.waitForEvent("filechooser"), app.getByRole("button", { name: "Upload zip…" }).click()]);
+  await chooser.setFiles({ name: "custom_uploaded-1.0.0.zip", mimeType: "application/zip", buffer: Buffer.from([0x50, 0x4b, 5, 6, ...new Array(18).fill(0)]) });
+  await app.getByRole("dialog").getByRole("button", { name: "Upload" }).click();
+  await expect(app.getByText("custom:com.example.uploaded 1.0.0 uploaded.")).toBeVisible();
+  await expect(app.locator("tbody tr", { hasText: "custom:com.example.uploaded" })).toHaveCount(1);
+});
+
+test("API explorer calls any endpoint on several environments, JSON and binary", async ({ app }) => {
+  await withEnvironments(app);
+  await app.goto("/#/api");
+  await app.getByPlaceholder("Filter…").fill("Lists all versions of the specified Extensions 2.0");
+  await app.locator("tbody tr").first().click();
+  await app.getByLabel("extensionName").fill("custom:com.example.queue-depth");
+  await app.getByRole("checkbox", { name: "Staging" }).check();
+  await app.getByRole("button", { name: "Send to 2 environments" }).click();
+  await expect(app.locator(".api-outcome")).toHaveCount(2);
+  await expect(app.locator(".api-outcome").first()).toContainText('"version": "1.0.3"');
+
+  await app.getByRole("button", { name: "← All endpoints" }).click();
+  await app.getByPlaceholder("Filter…").fill("downloads the extension's ZIP");
+  await app.locator("tbody tr").first().click();
+  await app.getByLabel("extensionName").fill("custom:com.example.queue-depth");
+  await app.getByLabel("extensionVersion").fill("1.0.3");
+  await app.getByLabel("Response format").selectOption("application/octet-stream");
+  await app.getByRole("button", { name: "Send to 1 environment" }).click();
+  await expect(app.locator(".api-outcome")).toContainText("Binary answer, 22 bytes.");
+  const [file] = await Promise.all([app.waitForEvent("download"), app.locator(".api-outcome").getByRole("button", { name: "Download" }).click()]);
+  expect(file.suggestedFilename()).toMatch(/\.zip$/);
+});

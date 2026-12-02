@@ -1,7 +1,7 @@
 import { useState } from "preact/hooks";
 import type { ActiveGate, Extension, NetworkZone, SyntheticMonitor } from "../api/types";
 import { useCurrent } from "../store/state";
-import { confirm, Dialog, JsonView, notify, useBusy } from "../ui/feedback";
+import { confirm, Dialog, download, JsonView, notify, pickFile, useBusy } from "../ui/feedback";
 import { useAsync } from "../ui/hooks";
 import { Async, Badge, humanize, PageHead, time } from "../ui/Page";
 import { Table, type Column } from "../ui/Table";
@@ -105,25 +105,56 @@ export function Extensions() {
     { key: "version", label: "Version", value: (e) => e.version },
     { key: "author", label: "Author", value: (e) => e.author?.name ?? "" },
   ];
+  const upload = () =>
+    run(async () => {
+      const file = await pickFile(".zip,application/zip");
+      if (!file) return;
+      const checked = await client.uploadExtension(file, true);
+      if (!(await confirm({ title: `Upload ${checked?.extensionName ? `${checked.extensionName} ${checked.version}` : file.name}?`, body: <p>Dynatrace validated {file.name}. Uploading adds this version; it does not activate it.</p>, action: "Upload" }))) return;
+      const added = await client.uploadExtension(file);
+      notify(`${added.extensionName} ${added.version} uploaded.`);
+      state.reload();
+    });
+  const details = (e: Extension) =>
+    run(async () => {
+      const [versions, active, configs] = await Promise.all([
+        client.extensionVersions(e.extensionName),
+        client.extensionEnvironmentConfig(e.extensionName).catch((err: Error) => err.message),
+        client.extensionConfigs(e.extensionName).catch((err: Error) => err.message),
+      ]);
+      setViewing({ name: e.extensionName, data: { activeVersion: active === null ? "not enabled" : active, versions, monitoringConfigurations: configs } });
+    });
   return (
     <>
-      <PageHead title="Extensions" reload={state.reload} loading={state.loading} />
-      <p class="intro">Extensions 2.0 environment API: deprecated by Dynatrace, working until the end of 2027.</p>
+      <PageHead title="Extensions" reload={state.reload} loading={state.loading}>
+        <button type="button" class="primary" disabled={busy} onClick={upload}>Upload zip…</button>
+      </PageHead>
+      <p class="intro">Extensions 2.0 environment API: deprecated by Dynatrace, working until the end of 2027. Download gives the zip exactly as it was uploaded, signature included.</p>
       <Async state={state} what="Loading extensions">
         {(rows) => (
           <Table name="extensions" rows={rows} columns={columns} rowKey={(e) => `${e.extensionName}@${e.version}`}
-            onRowClick={(e) => run(async () => setViewing({ name: e.extensionName, data: { versions: await client.extensionVersions(e.extensionName), monitoringConfigurations: await client.extensionConfigs(e.extensionName).catch((err: Error) => err.message) } }))}
-            actions={(e) => <button type="button" class="small danger-outline" disabled={busy} onClick={() => run(async () => {
-              if (!(await confirm({ title: `Remove ${e.extensionName} ${e.version}?`, body: <p>Monitoring configurations using this version stop.</p>, action: "Remove", danger: true }))) return;
-              await client.deleteExtensionVersion(e.extensionName, e.version);
-              notify(`${e.extensionName} ${e.version} removed.`);
-              state.reload();
-            })}>Remove</button>} />
+            onRowClick={details}
+            actions={(e) => (<>
+              <button type="button" class="small" disabled={busy} onClick={() => run(async () => {
+                download(extensionFileName(e.extensionName, e.version), await client.downloadExtension(e.extensionName, e.version));
+              })}>Download</button>
+              <button type="button" class="small danger-outline" disabled={busy} onClick={() => run(async () => {
+                if (!(await confirm({ title: `Remove ${e.extensionName} ${e.version}?`, body: <p>Monitoring configurations using this version stop.</p>, action: "Remove", danger: true }))) return;
+                await client.deleteExtensionVersion(e.extensionName, e.version);
+                notify(`${e.extensionName} ${e.version} removed.`);
+                state.reload();
+              })}>Remove</button>
+            </>)} />
         )}
       </Async>
       {viewing && <Dialog wide title={viewing.name} onClose={() => setViewing(null)}><JsonView value={viewing.data} /></Dialog>}
     </>
   );
+}
+
+/** custom:com.example.x 1.2.0 → custom_com.example.x-1.2.0.zip (no colon: Windows rejects it in file names). */
+export function extensionFileName(name: string, version: string): string {
+  return `${name.replace(/[^\w.-]/g, "_")}-${version.replace(/[^\w.-]/g, "_")}.zip`;
 }
 
 export function Synthetic() {

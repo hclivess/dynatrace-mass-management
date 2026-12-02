@@ -323,3 +323,12 @@ dialog header .link { font-size: 1.4rem; line-height: 1; color: var(--muted); }
   .env-switch select { max-width: 11rem; }
   .scope-list { columns: 1; }
 }
+
+/* API explorer */
+form.stack { display: grid; gap: 0.75rem; max-width: 60rem; }
+form.stack > label { display: grid; gap: 0.3rem; font-size: 0.85rem; color: var(--muted); }
+form.stack > label > input, form.stack > label > select { color: var(--ink); }
+form.stack fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 0.5rem 0.8rem; display: flex; flex-wrap: wrap; gap: 0.4rem 1.2rem; }
+form.stack fieldset label.inline { display: flex; align-items: center; gap: 0.35rem; }
+.api-outcome { margin-top: 1rem; border-top: 1px solid var(--line); padding-top: 0.6rem; }
+.api-outcome h3 { display: flex; align-items: center; gap: 0.5rem; font-size: 1rem; }

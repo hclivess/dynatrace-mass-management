@@ -23,8 +23,9 @@ Try it without a Dynatrace account:
    - add or remove tags on any entity selector;
    - close problems, mute vulnerabilities, enable or disable synthetic monitors, revoke API tokens.
 3. **Copy configuration between environments.** Pick any Settings 2.0 schema (auto-tags, maintenance windows, management zones, alerting profiles, notifications, metric events, …), select objects, choose target environments. Each target validates first, existing names are skipped, and failures are reported per object.
-4. **Export everything.** Every table exports to CSV or JSON; settings, dashboards and request naming rules export and import as JSON.
+4. **Export everything.** Every table exports to CSV or JSON; settings, dashboards and request naming rules export and import as JSON; Extensions 2.0 zips download exactly as uploaded (signature included) and upload after Dynatrace validates them.
 5. **Look around.** Metric explorer with charts, entity queries, events (and sending deployment events), logs, releases, SLOs, extensions, network zones, audit log.
+6. **Every other endpoint: the API explorer.** All 667 documented endpoints of the Environment API v2 and v1 and the Configuration API, filterable by section, path, purpose and scope. Pick one, fill in its parameters and body (JSON, text, a file, or multipart), and send it to one or several environments at once. JSON and CSV answers show and download; installers and zips download as files. Changes ask first, and the read-only demo stays read-only. The list is generated from the docs tables in `docs/api/` (`node scripts/build-catalog.mjs`), which were read off docs.dynatrace.com page by page; a test fails if the two drift apart or if a path DMM calls is missing.
 
 All requests go **directly from your browser to Dynatrace**. There is no DMM server; the page is static files on GitHub Pages.
 
@@ -79,7 +80,7 @@ Scopes for a classic token, by page — give only what you use:
 Dynatrace only allows cross-site browser requests on the classic environment domain (`*.live.dynatrace.com`, Managed `/e/<id>`). These are blocked by Dynatrace's CORS policy, so DMM does not offer them:
 
 - **Account Management** (users, groups, permissions; `api.dynatrace.com`, `sso.dynatrace.com`) — DMM 1.x had this through its Python server.
-- **Platform APIs** on `*.apps.dynatrace.com`: Grail/DQL, new dashboards (Documents), the new SLO service, platform-token management.
+- **Platform APIs** on `*.apps.dynatrace.com`: Grail/DQL, new dashboards (Documents), the new SLO service, platform-token management. The API explorer leaves them out for this reason (the docs tables list the platform SLO endpoints for completeness).
 
 Some classic APIs DMM uses are deprecated by Dynatrace but still work, and the page says so where it applies: log search and Extensions 2.0 (end of life end of 2027), classic API tokens, classic SLOs.
 
@@ -101,7 +102,8 @@ npm ci
 npm test            # unit tests: URL parsing, pagination, retries, errors, vault crypto
 npm run build       # → dist/, static files
 npx playwright install chromium
-npm run e2e         # self-test: the built site against a mock Dynatrace (mock/), 26 scenarios
+npm run e2e         # self-test: the built site against a mock Dynatrace (mock/)
+node scripts/build-catalog.mjs   # rebuild src/api/catalog.ts after editing docs/api/*.md
 node scripts/screenshot.mjs   # docs/thumb.png and docs/demo.gif from a real run (mock data)
 DT_DEMO_TOKEN=… node scripts/screenshot.mjs           # the same, on the Dynatrace Playground
 DT_URL=abc12345 DT_TOKEN=… node scripts/smoke-live.mjs # every page against a real tenant
@@ -114,6 +116,11 @@ The hosted site's "Try it live" uses a read-only Playground token stored as the 
 `npm run mock` starts the mock on <http://localhost:8787/e/production> (also `staging`, `development`; token `dt0c01.MOCK…`). All its data is invented.
 
 Every push runs the tests on Linux, Windows and macOS and the end-to-end self-test. A push to `main` then deploys GitHub Pages; a tag `v*` attaches the zipped site with its `.sha256` to the GitHub release. The version lives only in `package.json`.
+
+## Changes in 2.2.0
+
+- **API explorer**: every documented endpoint of the Environment API v2 and v1 and the Configuration API (667), callable on one or several environments, with JSON, CSV/text and binary answers and JSON, text, binary and multipart bodies.
+- **Extensions 2.0**: download a version's zip exactly as uploaded, upload a zip after Dynatrace validates it, and see each extension's active version and monitoring configurations.
 
 ## Changes in 2.1.5
 
