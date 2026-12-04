@@ -1,7 +1,8 @@
 import { useState } from "preact/hooks";
 import type { MuteReason, SecurityProblem, Slo } from "../api/types";
 import { useCurrent } from "../store/state";
-import { confirm, Dialog, notify, useBusy } from "../ui/feedback";
+import { attempt } from "../api/outcomes";
+import { confirm, Dialog, showResults, useBusy } from "../ui/feedback";
 import { useAsync } from "../ui/hooks";
 import { Async, Badge, humanize, PageHead, RangeSelect, time } from "../ui/Page";
 import { Table, type Column } from "../ui/Table";
@@ -15,9 +16,8 @@ export function Slos() {
 
   const remove = (rows: Slo[], done: () => void) =>
     run(async () => {
-      if (!(await confirm({ title: `Delete ${rows.length} SLO(s)?`, body: <p>{rows.map((r) => r.name).join(", ")}</p>, action: "Delete", danger: true }))) return;
-      await Promise.all(rows.map((r) => client.deleteSlo(r.id)));
-      notify(`${rows.length} SLO(s) deleted.`);
+      if (!(await confirm({ title: `Delete ${rows.length} SLO(s)?`, body: <p>This cannot be undone.</p>, preview: rows.map((r) => ({ name: r.name, change: "deleted" })), action: "Delete", danger: true }))) return;
+      showResults("SLOs deleted", await attempt(rows, (r) => r.name, (r) => client.deleteSlo(r.id)));
       done();
       state.reload();
     });
@@ -72,7 +72,13 @@ function CreateSlo(props: { onClose: () => void; onCreated: () => void }) {
       <textarea style={{ minHeight: "18rem" }} aria-label="SLO definition" value={text} onInput={(e) => setText(e.currentTarget.value)} />
       <div class="actions">
         <button type="button" onClick={props.onClose}>Cancel</button>
-        <button type="button" class="primary" disabled={busy} onClick={() => run(async () => { await client.createSlo(JSON.parse(text)); notify("SLO created."); props.onCreated(); props.onClose(); })}>Create</button>
+        <button type="button" class="primary" disabled={busy} onClick={() => run(async () => {
+          const slo = JSON.parse(text) as Record<string, unknown>;
+          if (!(await confirm({ title: "Create this SLO?", preview: [{ name: String(slo.name ?? "(no name)"), change: `new: target ${String(slo.target ?? "?")}, warning ${String(slo.warning ?? "?")}, ${String(slo.timeframe ?? "")}` }], action: "Create" }))) return;
+          showResults("SLO created", await attempt([slo], (s) => String(s.name ?? "(no name)"), (s) => client.createSlo(s)));
+          props.onCreated();
+          props.onClose();
+        })}>Create</button>
       </div>
     </Dialog>
   );
@@ -132,9 +138,9 @@ function MuteDialog(props: { problems: SecurityProblem[]; onClose: () => void; o
       <div class="actions">
         <button type="button" onClick={props.onClose}>Cancel</button>
         <button type="button" class="primary" disabled={busy || !comment.trim()} onClick={() => run(async () => {
-          const results = await Promise.allSettled(props.problems.map((p) => client.muteSecurityProblem(p.securityProblemId, reason, comment.trim())));
-          const failed = results.filter((r) => r.status === "rejected").length;
-          notify(failed ? `${props.problems.length - failed} muted, ${failed} failed.` : `${props.problems.length} muted.`, failed ? "error" : "ok");
+          const label = MUTE_REASONS.find(([v]) => v === reason)?.[1] ?? reason;
+          if (!(await confirm({ title: `Mute ${props.problems.length} vulnerabilit${props.problems.length === 1 ? "y" : "ies"}?`, body: <p>Reason: {label}. Comment: “{comment.trim()}”</p>, preview: props.problems.map((p) => ({ name: `${p.displayId} ${p.title}`, change: "open → muted" })), action: "Mute" }))) return;
+          showResults("Vulnerabilities muted", await attempt(props.problems, (p) => `${p.displayId} ${p.title}`, (p) => client.muteSecurityProblem(p.securityProblemId, reason, comment.trim())));
           props.onDone();
           props.onClose();
         })}>Mute</button>

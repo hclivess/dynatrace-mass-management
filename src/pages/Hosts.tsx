@@ -1,8 +1,12 @@
+import { useMemo, useState } from "preact/hooks";
+import { ipAddresses, matchHostList } from "../api/hostlist";
 import { HOST_MONITORING, HOST_MONITORING_MODE } from "../api/schemas";
+import type { Dynatrace } from "../api/dynatrace";
 import type { Entity, SettingsObject, SettingsWrite } from "../api/types";
 import { useCurrent } from "../store/state";
-import { confirm, notify, useBusy } from "../ui/feedback";
-import { useAsync } from "../ui/hooks";
+import { confirm, Dialog, notify, Preview, readFile, showResults, useBusy } from "../ui/feedback";
+import { failure, settingsOutcomes, settingsResults, type Outcome } from "../api/outcomes";
+import { navigate, useAsync, useRoute } from "../ui/hooks";
 import { Ago, Async, Badge, humanize, PageHead } from "../ui/Page";
 import { Table, type Column } from "../ui/Table";
 
@@ -18,11 +22,15 @@ interface HostRow {
 /**
  * Host inventory, and bulk enable/disable of OneAgent monitoring. Monitoring is a per-host
  * Settings 2.0 object (builtin:host.monitoring) since Config API v1 hosts/{id}/monitoring was
- * deprecated; one batch write changes hundreds of hosts.
+ * deprecated; one batch write changes hundreds of hosts. Hosts can also be selected from a pasted
+ * list (#/hosts?paste=1 opens it), and every bulk action then applies to them.
  */
 export function Hosts() {
   const { client } = useCurrent()!;
   const [busy, run] = useBusy();
+  const { params } = useRoute();
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const pasting = params.get("paste") === "1";
   const state = useAsync(
     async (signal) => {
       // Host units and agent versions come from the OneAgent inventory, which some tokens cannot
@@ -64,6 +72,7 @@ export function Hosts() {
         ) : (
           <p>OneAgent stops monitoring these hosts. They stop consuming host units and stop raising problems until you enable them again.</p>
         ),
+        preview: targets.map((r) => ({ name: r.host.displayName, change: enabled ? "disabled → enabled" : "enabled → disabled" })),
         action: enabled ? "Enable" : "Disable",
         danger: !enabled,
       });
@@ -74,22 +83,20 @@ export function Hosts() {
         value: { ...(r.monitoring?.value ?? {}), enabled },
         ...(r.monitoring ? { objectId: r.monitoring.objectId } : {}),
       }));
-      let failed = 0;
-      for (let i = 0; i < writes.length; i += 100) {
-        const results = await client.writeSettings(writes.slice(i, i + 100));
-        failed += results.filter((r) => r.code >= 300).length;
-      }
-      notify(failed ? `${targets.length - failed} changed, ${failed} failed.` : `Monitoring ${enabled ? "enabled" : "disabled"} on ${targets.length} host(s).`, failed ? "error" : "ok");
+      const outcomes = await writeInBatches(client, writes, targets.map((r) => r.host.displayName), enabled ? "enabled" : "disabled");
+      showResults(`Monitoring ${enabled ? "enabled" : "disabled"}`, outcomes);
       done();
       state.reload();
     });
 
   const setMode = (rows: HostRow[], mode: string, done: () => void) =>
     run(async () => {
-      if (!(await confirm({ title: `Switch ${rows.length} host(s) to ${mode}?`, body: <p>Changing monitoring mode changes host-unit consumption. Full-stack restarts of monitored processes may be needed.</p>, action: "Switch" }))) return;
-      const results = await client.writeSettings(rows.map((r) => ({ schemaId: HOST_MONITORING_MODE, scope: r.host.entityId, value: { monitoringMode: mode } })));
-      const failed = results.filter((r) => r.code >= 300).length;
-      notify(failed ? `${rows.length - failed} switched, ${failed} failed.` : `${rows.length} host(s) switched to ${mode}.`, failed ? "error" : "ok");
+      const targets = rows.filter((r) => r.mode !== mode);
+      if (!targets.length) return notify(`All selected hosts are already ${humanize(mode)}.`);
+      const already = rows.length - targets.length;
+      if (!(await confirm({ title: `Switch ${targets.length} host(s) to ${humanize(mode)}?`, body: <p>Changing monitoring mode changes host-unit consumption. Full-stack restarts of monitored processes may be needed.{already > 0 && ` ${already} selected host(s) already use this mode and stay as they are.`}</p>, preview: targets.map((r) => ({ name: r.host.displayName, change: `${humanize(r.mode) || "unknown"} → ${humanize(mode)}` })), action: "Switch" }))) return;
+      const outcomes = await writeInBatches(client, targets.map((r) => ({ schemaId: HOST_MONITORING_MODE, scope: r.host.entityId, value: { monitoringMode: mode } })), targets.map((r) => r.host.displayName), `switched to ${humanize(mode)}`);
+      showResults(`Switched to ${humanize(mode)}`, outcomes);
       done();
       state.reload();
     });
@@ -108,7 +115,9 @@ export function Hosts() {
 
   return (
     <>
-      <PageHead title="Hosts" reload={state.reload} loading={state.loading} />
+      <PageHead title="Hosts" reload={state.reload} loading={state.loading}>
+        <button type="button" disabled={!state.data} onClick={() => navigate("/hosts", { paste: "1" })}>Select from list…</button>
+      </PageHead>
       <Async state={state} what="Loading hosts">
         {({ rows, hostUnitsKnown }) => (
           <>
@@ -124,6 +133,8 @@ export function Hosts() {
               columns={hostUnitsKnown ? columns : columns.filter((c) => c.key !== "units")}
               rowKey={(r) => r.host.entityId}
               selectable
+              selected={selected}
+              onSelectedChange={setSelected}
               empty="No hosts reported in the last 3 days."
               bulk={(selected, clear) => (
                 <>
@@ -149,11 +160,98 @@ export function Hosts() {
                 </>
               )}
             />
+            {pasting && (
+              <PasteDialog
+                rows={rows}
+                onClose={() => navigate("/hosts")}
+                onSelect={(found) => {
+                  setSelected(new Set(found.map((r) => r.host.entityId)));
+                  navigate("/hosts");
+                }}
+              />
+            )}
           </>
         )}
       </Async>
     </>
   );
+}
+
+/** Pasting a list of host names, IDs or IP addresses selects those hosts. */
+function PasteDialog(props: { rows: HostRow[]; onClose: () => void; onSelect: (rows: HostRow[]) => void }) {
+  const [text, setText] = useState("");
+  const candidates = useMemo(() => props.rows.map((row) => ({ row, entityId: row.host.entityId, displayName: row.host.displayName, ipAddresses: ipAddresses(row.host.properties) })), [props.rows]);
+  const match = useMemo(() => matchHostList(text, candidates), [text, candidates]);
+  const found = match.found.map((c) => c.row);
+  return (
+    <Dialog title="Select hosts from a list" onClose={props.onClose}>
+      <p class="muted" style={{ marginTop: 0 }}>
+        Paste host names, host IDs (HOST-…) or IP addresses: one per line, separated by commas, or a whole table (CSV, or cells copied from a
+        spreadsheet). In a table, only the columns that name hosts are used. Full and short names match each other. The bulk actions (monitoring
+        on or off, monitoring mode) then apply to the hosts found, and each one asks before it changes anything.
+      </p>
+      <div class="row" style={{ marginBottom: "0.6rem" }}>
+        <button type="button" class="small" onClick={async () => {
+          const file = await readFile(".csv,.tsv,.txt,text/csv,text/plain");
+          if (file !== null) setText(file);
+        }}>Load CSV file…</button>
+      </div>
+      <label class="field">
+        <span>Hosts</span>
+        <textarea autoFocus value={text} onInput={(e) => setText(e.currentTarget.value)} placeholder={"web01.example.com\nweb02\nHOST-0123456789ABCDEF"} />
+      </label>
+      {text.trim() && (
+        <div aria-live="polite">
+          <p>
+            <strong>{found.length} found</strong>
+            {match.notFound.length > 0 && `, ${match.notFound.length} not found`}
+            {match.ambiguous.length > 0 && `, ${match.ambiguous.length} matching several hosts (not selected)`}
+          </p>
+          {match.table && (
+            <p class="muted">
+              Read as a table: {match.table.rows} row{match.table.rows === 1 ? "" : "s"}{match.table.header && ", first row skipped as column titles"}. Hosts
+              taken from: {match.table.columns.join(", ")}.
+            </p>
+          )}
+          {found.length > 0 && <Preview head={`Hosts that will be selected (${found.length})`} items={found.map((r) => ({ name: r.host.displayName, change: `${r.host.entityId} · ${humanize(r.mode) || "mode unknown"} · ${r.enabled ? "monitored" : "not monitored"}` }))} />}
+          {match.notFound.length > 0 && (
+            <div class="notice warn">
+              <strong>Not found:</strong> {match.notFound.join(", ")}
+              <div class="muted">This page lists hosts seen in the last 3 days.</div>
+            </div>
+          )}
+          {match.ambiguous.length > 0 && (
+            <div class="notice warn">
+              <strong>Several hosts match:</strong>{" "}
+              {match.ambiguous.map((a) => `${a.entry} (${a.candidates.join(", ")})`).join("; ")}
+              <div class="muted">Paste the host ID (HOST-…) of the one you mean.</div>
+            </div>
+          )}
+        </div>
+      )}
+      <div class="actions">
+        <button type="button" onClick={props.onClose}>Cancel</button>
+        <button type="button" class="primary" disabled={!found.length} onClick={() => props.onSelect(found)}>
+          Select {found.length} host{found.length === 1 ? "" : "s"}
+        </button>
+      </div>
+    </Dialog>
+  );
+}
+
+/** Settings writes in batches of 100; returns how many failed. */
+/** Writes in batches of 100 and returns the API's answer for each host; a failed batch marks its hosts failed. */
+async function writeInBatches(client: Dynatrace, writes: SettingsWrite[], names: string[], okText: string): Promise<Outcome[]> {
+  const outcomes: Outcome[] = [];
+  for (let i = 0; i < writes.length; i += 100) {
+    const batch = names.slice(i, i + 100);
+    try {
+      outcomes.push(...settingsOutcomes(batch, await settingsResults(() => client.writeSettings(writes.slice(i, i + 100))), okText));
+    } catch (error) {
+      outcomes.push(...batch.map((name) => failure(name, error)));
+    }
+  }
+  return outcomes;
 }
 
 function round(n: number): string {

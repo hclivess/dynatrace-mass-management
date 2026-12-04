@@ -75,7 +75,7 @@ if (onlyShots) {
   mkdirSync("docs/shots", { recursive: true });
   const context = await newContext(false);
   const page = await context.newPage();
-  for (const path of ["/", "/environments", "/hosts", "/activegates", "/network-zones", "/synthetic", "/problems", "/events", "/metrics", "/logs", "/slos", "/releases", "/settings", "/entities", "/dashboards", "/request-naming", "/extensions", "/vulnerabilities", "/tokens", "/audit"]) {
+  for (const path of ["/", "/environments", "/hosts", "/activegates", "/network-zones", "/synthetic", "/problems", "/events", "/metrics", "/logs", "/dql", "/slos", "/releases", "/settings", "/entities", "/dashboards", "/request-naming", "/extensions", "/vulnerabilities", "/tokens", "/audit"]) {
     await page.goto(`${SITE}/#${path}`);
     await page.waitForLoadState("networkidle");
     if (path === "/metrics") await page.getByRole("button", { name: "Query" }).click();

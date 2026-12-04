@@ -4,9 +4,10 @@ import { PAGES, type PageDef } from "./pages";
 import { Environments } from "./pages/Environments";
 import { selectEnvironment, skipUnlock, unlocked, useAppState, useCurrent, useTokenScopes, type TokenScopes } from "./store/state";
 import { unseal } from "./store/vault";
-import { ConfirmHost, Toasts, useBusy } from "./ui/feedback";
+import { ConfirmHost, ResultsHost, Toasts, useBusy } from "./ui/feedback";
 import { useRoute } from "./ui/hooks";
 import { PageHead } from "./ui/Page";
+import { SearchButton } from "./ui/Search";
 import { Icon } from "./ui/icons";
 import { useTheme, type Theme } from "./ui/theme";
 
@@ -16,6 +17,7 @@ export function App() {
     <>
       {locked ? <Unlock /> : <Shell />}
       <ConfirmHost />
+      <ResultsHost />
       <Toasts />
     </>
   );
@@ -101,6 +103,7 @@ function Shell() {
           )}
           {current?.env.readOnly && <span class="badge warn">read-only demo</span>}
           <span class="spacer" />
+          {environments.length > 0 && <SearchButton />}
           <ThemeSwitch />
         </header>
         <main>

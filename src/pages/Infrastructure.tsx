@@ -1,7 +1,8 @@
 import { useState } from "preact/hooks";
 import type { ActiveGate, Extension, NetworkZone, SyntheticMonitor } from "../api/types";
 import { useCurrent } from "../store/state";
-import { confirm, Dialog, download, JsonView, notify, pickFile, useBusy } from "../ui/feedback";
+import { attempt, failure } from "../api/outcomes";
+import { confirm, Dialog, download, JsonView, notify, pickFile, showResults, useBusy } from "../ui/feedback";
 import { useAsync } from "../ui/hooks";
 import { Async, Badge, humanize, PageHead, time } from "../ui/Page";
 import { Table, type Column } from "../ui/Table";
@@ -41,9 +42,8 @@ export function NetworkZones() {
         notify(`${zone.id} is still used by ${zone.numOfOneAgentsUsing ?? 0} OneAgent(s) and ${zone.numOfConfiguredActiveGates ?? 0} ActiveGate(s). Move them first.`, "error");
         return;
       }
-      if (!(await confirm({ title: `Delete network zone ${zone.id}?`, body: <p>No agents use it.</p>, action: "Delete", danger: true }))) return;
-      await client.deleteNetworkZone(zone.id);
-      notify(`${zone.id} deleted.`);
+      if (!(await confirm({ title: `Delete network zone ${zone.id}?`, body: <p>No agents use it.</p>, preview: [{ name: zone.id, change: "deleted" }], action: "Delete", danger: true }))) return;
+      showResults("Network zone deleted", await attempt([zone], (z) => z.id, (z) => client.deleteNetworkZone(z.id)));
       state.reload();
     });
 
@@ -85,8 +85,10 @@ function ZoneDialog(props: { zone: NetworkZone; onClose: () => void; onSaved: ()
       <div class="actions">
         <button type="button" onClick={props.onClose}>Cancel</button>
         <button type="button" class="primary" disabled={busy || !/^[a-z0-9._-]+$/.test(id)} onClick={() => run(async () => {
-          await client.saveNetworkZone(id, description, alternatives.split(",").map((s) => s.trim()).filter(Boolean));
-          notify(`${id} saved.`);
+          const alt = alternatives.split(",").map((s) => s.trim()).filter(Boolean).join(", ");
+          const before = isNew ? "" : `description “${props.zone.description ?? ""}”, alternatives “${(props.zone.alternativeZones ?? []).join(", ")}” → `;
+          if (!(await confirm({ title: isNew ? `Create network zone ${id}?` : `Save network zone ${id}?`, preview: [{ name: id, change: `${isNew ? "new: " : before}description “${description}”, alternatives “${alt}”` }], action: "Save" }))) return;
+          showResults("Network zone saved", await attempt([id], (z) => z, (z) => client.saveNetworkZone(z, description, alternatives.split(",").map((s) => s.trim()).filter(Boolean))));
           props.onSaved();
           props.onClose();
         })}>Save</button>
@@ -109,10 +111,18 @@ export function Extensions() {
     run(async () => {
       const file = await pickFile(".zip,application/zip");
       if (!file) return;
-      const checked = await client.uploadExtension(file, true);
-      if (!(await confirm({ title: `Upload ${checked?.extensionName ? `${checked.extensionName} ${checked.version}` : file.name}?`, body: <p>Dynatrace validated {file.name}. Uploading adds this version; it does not activate it.</p>, action: "Upload" }))) return;
-      const added = await client.uploadExtension(file);
-      notify(`${added.extensionName} ${added.version} uploaded.`);
+      let checked: Awaited<ReturnType<typeof client.uploadExtension>>;
+      try {
+        checked = await client.uploadExtension(file, true);
+      } catch (error) {
+        // Validation failed: show what Dynatrace said about the zip.
+        return showResults("Extension rejected", [failure(file.name, error)]);
+      }
+      if (!(await confirm({ title: `Upload ${checked?.extensionName ? `${checked.extensionName} ${checked.version}` : file.name}?`, body: <p>Dynatrace validated {file.name}. Uploading adds this version; it does not activate it.</p>, preview: [{ name: checked?.extensionName ? `${checked.extensionName} ${checked.version}` : file.name, change: "new version" }], action: "Upload" }))) return;
+      showResults("Extension uploaded", await attempt([file], (f) => f.name, (f) => client.uploadExtension(f), (r) => {
+        const added = r as { extensionName?: string; version?: string };
+        return `${added.extensionName ?? "?"} ${added.version ?? "?"} uploaded; not activated yet`;
+      }));
       state.reload();
     });
   const details = (e: Extension) =>
@@ -139,9 +149,8 @@ export function Extensions() {
                 download(extensionFileName(e.extensionName, e.version), await client.downloadExtension(e.extensionName, e.version));
               })}>Download</button>
               <button type="button" class="small danger-outline" disabled={busy} onClick={() => run(async () => {
-                if (!(await confirm({ title: `Remove ${e.extensionName} ${e.version}?`, body: <p>Monitoring configurations using this version stop.</p>, action: "Remove", danger: true }))) return;
-                await client.deleteExtensionVersion(e.extensionName, e.version);
-                notify(`${e.extensionName} ${e.version} removed.`);
+                if (!(await confirm({ title: `Remove ${e.extensionName} ${e.version}?`, body: <p>Monitoring configurations using this version stop.</p>, preview: [{ name: `${e.extensionName} ${e.version}`, change: "removed" }], action: "Remove", danger: true }))) return;
+                showResults("Extension version removed", await attempt([e], (x) => `${x.extensionName} ${x.version}`, (x) => client.deleteExtensionVersion(x.extensionName, x.version)));
                 state.reload();
               })}>Remove</button>
             </>)} />
@@ -165,10 +174,14 @@ export function Synthetic() {
     run(async () => {
       const targets = rows.filter((m) => m.enabled !== enabled);
       if (!targets.length) return;
-      if (!enabled && !(await confirm({ title: `Disable ${targets.length} monitor(s)?`, body: <p>They stop executing until enabled again.</p>, action: "Disable", danger: true }))) return;
-      const results = await Promise.allSettled(targets.map((m) => client.setSyntheticEnabled(m.entityId, enabled)));
-      const failed = results.filter((r) => r.status === "rejected").length;
-      notify(failed ? `${targets.length - failed} changed, ${failed} failed.` : `${targets.length} monitor(s) ${enabled ? "enabled" : "disabled"}.`, failed ? "error" : "ok");
+      if (!(await confirm({
+        title: `${enabled ? "Enable" : "Disable"} ${targets.length} monitor(s)?`,
+        body: <p>{enabled ? "They start executing again." : "They stop executing until enabled again."}</p>,
+        preview: targets.map((m) => ({ name: m.name, change: enabled ? "disabled → enabled" : "enabled → disabled" })),
+        action: enabled ? "Enable" : "Disable",
+        danger: !enabled,
+      }))) return;
+      showResults(`Monitors ${enabled ? "enabled" : "disabled"}`, await attempt(targets, (m) => m.name, (m) => client.setSyntheticEnabled(m.entityId, enabled)));
       done();
       state.reload();
     });

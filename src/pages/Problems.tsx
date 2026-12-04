@@ -1,7 +1,8 @@
 import { useState } from "preact/hooks";
 import type { Problem } from "../api/types";
 import { useCurrent } from "../store/state";
-import { confirm, notify, useBusy } from "../ui/feedback";
+import { attempt } from "../api/outcomes";
+import { confirm, showResults, useBusy } from "../ui/feedback";
 import { useAsync } from "../ui/hooks";
 import { Async, Badge, humanize, PageHead, RangeSelect, time } from "../ui/Page";
 import { Table, type Column } from "../ui/Table";
@@ -20,10 +21,8 @@ export function Problems() {
     run(async () => {
       const message = prompt(`Comment for closing ${rows.length} problem(s):`, "Closed via DMM");
       if (message === null) return;
-      if (!(await confirm({ title: `Close ${rows.length} problem(s)?`, body: <p>Dynatrace closes them now; they reopen if the cause persists.</p>, action: "Close problems" }))) return;
-      const results = await Promise.allSettled(rows.map((p) => client.closeProblem(p.problemId, message)));
-      const failed = results.filter((r) => r.status === "rejected").length;
-      notify(failed ? `${rows.length - failed} closed, ${failed} failed.` : `${rows.length} closed.`, failed ? "error" : "ok");
+      if (!(await confirm({ title: `Close ${rows.length} problem(s)?`, body: <p>Dynatrace closes them now; they reopen if the cause persists. Comment: “{message}”</p>, preview: rows.map((p) => ({ name: `${p.displayId} ${p.title}`, change: "open → closed" })), action: "Close problems" }))) return;
+      showResults("Problems closed", await attempt(rows, (p) => `${p.displayId} ${p.title}`, (p) => client.closeProblem(p.problemId, message)));
       done?.();
       state.reload();
     });

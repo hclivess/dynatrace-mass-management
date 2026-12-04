@@ -16,6 +16,8 @@ export const SCHEMA_PRESETS: SchemaPreset[] = [
   { schemaId: "builtin:alerting.profile", label: "Alerting profiles", replaces: "/api/config/v1/alertingProfiles" },
   { schemaId: "builtin:problem.notifications", label: "Problem notifications", replaces: "/api/config/v1/notifications" },
   { schemaId: "builtin:anomaly-detection.metric-events", label: "Metric events" },
+  { schemaId: "builtin:os-services-monitoring", label: "OS services monitoring" },
+  { schemaId: "builtin:processavailability", label: "Process availability" },
   { schemaId: "builtin:host.monitoring", label: "Host monitoring (per host)", replaces: "/api/config/v1/hosts/{id}/monitoring" },
   { schemaId: "builtin:host.monitoring.mode", label: "Host monitoring mode (per host)" },
 ];

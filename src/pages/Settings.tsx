@@ -1,9 +1,11 @@
 import { useMemo, useState } from "preact/hooks";
 import { SCHEMA_PRESETS } from "../api/schemas";
+import { copyToScope, parseScopes, type ScopeCopyResult, type ScopeKind } from "../api/scopecopy";
 import type { SettingsObject, SettingsWrite } from "../api/types";
 import { clientFor, useAppState, useCurrent } from "../store/state";
 import type { Environment } from "../store/vault";
-import { confirm, Dialog, download, JsonView, notify, readFile, useBusy } from "../ui/feedback";
+import { attempt, settingsOutcomes, settingsResults } from "../api/outcomes";
+import { confirm, Dialog, download, JsonView, readFile, showResults, useBusy } from "../ui/feedback";
 import { navigate, useAsync, useRoute } from "../ui/hooks";
 import { Async, PageHead, time } from "../ui/Page";
 import { Table, type Column } from "../ui/Table";
@@ -18,6 +20,7 @@ export function Settings() {
   const schemaId = params.get("schema") ?? SCHEMA_PRESETS[0]!.schemaId;
   const [viewing, setViewing] = useState<SettingsObject | null>(null);
   const [copying, setCopying] = useState<SettingsObject[] | null>(null);
+  const [scoping, setScoping] = useState<SettingsObject[] | null>(null);
   const [busy, run] = useBusy();
 
   const schemas = useAsync((signal) => client.schemas(signal), [client]);
@@ -40,21 +43,19 @@ export function Settings() {
         if (!o || typeof o !== "object" || o.value === undefined) throw new Error(`Entry ${i + 1} has no "value".`);
         return { schemaId: o.schemaId ?? schemaId, scope: o.scope ?? "environment", value: o.value, ...(o.schemaVersion ? { schemaVersion: o.schemaVersion } : {}) };
       });
-      if (!(await confirm({ title: `Create ${writes.length} object(s)?`, body: <p>They are validated by Dynatrace first; nothing is written if validation fails.</p>, action: "Create" }))) return;
-      const check = await client.writeSettings(writes, true);
-      const invalid = check.filter((r) => r.code >= 300);
-      if (invalid.length) throw new Error(`Validation failed for ${invalid.length} object(s): ${invalid.map((r) => r.error?.message).filter(Boolean).slice(0, 3).join(" · ")}`);
-      await client.writeSettings(writes);
-      notify(`Created ${writes.length} object(s).`);
+      if (!(await confirm({ title: `Create ${writes.length} object(s)?`, body: <p>They are validated by Dynatrace first; nothing is written if validation fails.</p>, preview: writes.map((w) => ({ name: objectName(w.value, w.schemaId), change: `new in ${w.scope}` })), action: "Create" }))) return;
+      const names = writes.map((w) => objectName(w.value, w.schemaId));
+      const check = await settingsResults(() => client.writeSettings(writes, true));
+      // Nothing is written unless every object is valid; the dialog shows why each invalid one failed.
+      if (check.some((r) => r.code >= 300)) return showResults("Validation failed, nothing created", settingsOutcomes(names, check, "valid"));
+      showResults("Objects created", settingsOutcomes(names, await settingsResults(() => client.writeSettings(writes)), "created"));
       objects.reload();
     });
 
   const remove = (rows: SettingsObject[], done: () => void) =>
     run(async () => {
-      if (!(await confirm({ title: `Delete ${rows.length} object(s)?`, body: <p>Export them first if you may want them back. This cannot be undone.</p>, action: "Delete", danger: true }))) return;
-      const results = await Promise.allSettled(rows.map((r) => client.deleteSetting(r.objectId)));
-      const failed = results.filter((r) => r.status === "rejected").length;
-      notify(failed ? `${rows.length - failed} deleted, ${failed} failed.` : `${rows.length} deleted.`, failed ? "error" : "ok");
+      if (!(await confirm({ title: `Delete ${rows.length} object(s)?`, body: <p>Export them first if you may want them back. This cannot be undone.</p>, preview: rows.map((r) => ({ name: stripHtml(r.summary) || r.objectId, change: `deleted from ${r.scope}` })), action: "Delete", danger: true }))) return;
+      showResults("Objects deleted", await attempt(rows, (r) => stripHtml(r.summary) || r.objectId, (r) => client.deleteSetting(r.objectId)));
       done();
       objects.reload();
     });
@@ -89,6 +90,7 @@ export function Settings() {
               <>
                 <strong>{selected.length} selected</strong>
                 <button type="button" class="primary" onClick={() => setCopying(selected)}>Copy to environments…</button>
+                <button type="button" onClick={() => setScoping(selected)}>Copy to scope…</button>
                 <button type="button" onClick={() => exportObjects(selected)}>Export</button>
                 <button type="button" class="danger-outline" disabled={busy} onClick={() => remove(selected, clear)}>Delete</button>
               </>
@@ -104,6 +106,7 @@ export function Settings() {
           <JsonView value={viewing.value} />
         </Dialog>
       )}
+      {scoping && <ScopeDialog objects={scoping} onClose={() => { setScoping(null); objects.reload(); }} />}
       {copying && <CopyDialog objects={copying} onClose={() => setCopying(null)} />}
     </>
   );
@@ -158,6 +161,13 @@ function CopyDialog(props: { objects: SettingsObject[]; onClose: () => void }) {
 
   const copy = () =>
     run(async () => {
+      const into = targets.filter((e) => chosen.has(e.id)).map((e) => e.name).join(", ");
+      if (!(await confirm({
+        title: `Copy ${portable.length} object(s) to ${chosen.size} environment(s)?`,
+        body: <p>Dynatrace validates them first. The originals stay.{skipExisting && " Objects whose name already exists in a target are skipped."}</p>,
+        preview: portable.map((o) => ({ name: stripHtml(o.summary) || o.objectId, change: `→ ${into}` })),
+        action: "Copy",
+      }))) return;
       setResults([]);
       for (const env of targets.filter((e) => chosen.has(e.id))) {
         const result: CopyResult = { env, created: 0, skipped: 0, failed: [] };
@@ -227,7 +237,7 @@ function CopyDialog(props: { objects: SettingsObject[]; onClose: () => void }) {
               <strong>{r.env.name}</strong>: {r.created} created, {r.skipped} skipped{r.failed.length ? `, ${r.failed.length} failed` : ""}
               {r.failed.length > 0 && (
                 <ul class="muted">
-                  {r.failed.slice(0, 5).map((f) => <li key={f}>{f}</li>)}
+                  {r.failed.map((f, i) => <li key={i}>{f}</li>)}
                 </ul>
               )}
             </li>
@@ -244,6 +254,73 @@ function CopyDialog(props: { objects: SettingsObject[]; onClose: () => void }) {
   );
 }
 
+const SCOPE_LABELS: Record<ScopeKind, string> = { environment: "Whole environment", HOST_GROUP: "Host groups", HOST: "Hosts" };
+
+/** Copies objects to another scope of the same environment; the originals stay. */
+function ScopeDialog(props: { objects: SettingsObject[]; onClose: () => void }) {
+  const { client, env } = useCurrent()!;
+  const [kind, setKind] = useState<ScopeKind>("HOST_GROUP");
+  const [ids, setIds] = useState("");
+  const [skipExisting, setSkipExisting] = useState(true);
+  const [results, setResults] = useState<ScopeCopyResult[]>([]);
+  const [busy, run] = useBusy();
+
+  const copy = () =>
+    run(async () => {
+      const scopes = parseScopes(kind, ids);
+      if (!scopes.length) throw new Error("Enter at least one ID.");
+      const where = kind === "environment" ? `the whole environment ${env.name}` : `${scopes.length} ${kind === "HOST" ? "host" : "host group"}(s) in ${env.name}`;
+      if (!(await confirm({ title: `Copy ${props.objects.length} object(s) to ${where}?`, body: <p>Dynatrace validates them first. The originals stay.{skipExisting && " Objects that already exist there are skipped."}</p>, preview: props.objects.map((o) => ({ name: stripHtml(o.summary) || o.objectId, change: `→ ${scopes.join(", ")}` })), action: "Copy" }))) return;
+      setResults([]);
+      for (const scope of scopes) {
+        const result = await copyToScope(client, props.objects, scope, skipExisting);
+        setResults((r) => [...r, result]);
+      }
+    });
+
+  return (
+    <Dialog title={`Copy ${props.objects.length} object(s) to another scope`} onClose={props.onClose}>
+      <p class="muted">Within {env.name}. Dynatrace refuses a scope the settings do not support.</p>
+      <label>
+        Scope
+        <select value={kind} onChange={(e) => setKind(e.currentTarget.value as ScopeKind)}>
+          {(Object.keys(SCOPE_LABELS) as ScopeKind[]).map((k) => <option key={k} value={k}>{SCOPE_LABELS[k]}</option>)}
+        </select>
+      </label>
+      {kind !== "environment" && (
+        <label>
+          IDs, one per line
+          <textarea rows={4} value={ids} placeholder={`${kind}-0123456789ABCDEF`} onInput={(e) => setIds(e.currentTarget.value)} />
+        </label>
+      )}
+      <label class="row" style={{ marginTop: "0.6rem" }}>
+        <input type="checkbox" checked={skipExisting} onChange={() => setSkipExisting(!skipExisting)} />
+        Skip objects whose name already exists in the target
+      </label>
+      {results.length > 0 && (
+        <ul>
+          {results.map((r) => (
+            <li key={r.scope}>
+              <strong>{r.scope}</strong>: {r.created} created, {r.skipped} skipped{r.failed.length ? `, ${r.failed.length} failed` : ""}
+              {r.failed.length > 0 && <ul class="muted">{r.failed.map((f, i) => <li key={i}>{f}</li>)}</ul>}
+            </li>
+          ))}
+        </ul>
+      )}
+      <div class="actions">
+        <button type="button" onClick={props.onClose}>Close</button>
+        <button type="button" class="primary" disabled={busy || (kind !== "environment" && !ids.trim())} onClick={copy}>{busy ? "Copying…" : "Copy"}</button>
+      </div>
+    </Dialog>
+  );
+}
+
 function stripHtml(text?: string): string {
   return (text ?? "").replace(/<[^>]*>/g, "").trim();
+}
+
+/** A readable name for a settings value about to be written. */
+function objectName(value: unknown, schemaId: string): string {
+  const v = (value ?? {}) as { name?: unknown; generalProperties?: { name?: unknown } };
+  return String(v.name ?? v.generalProperties?.name ?? `${schemaId} object`);
 }

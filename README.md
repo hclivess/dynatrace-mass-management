@@ -20,12 +20,15 @@ Try it without a Dynatrace account:
 1. **Every environment side by side.** Hosts, open problems, critical vulnerabilities, offline ActiveGates and failing SLOs across all your tenants, each figure fetched on its own so one missing scope costs one cell.
 2. **Bulk changes the Dynatrace UI makes tedious.** Filter, select all, act:
    - enable or disable OneAgent monitoring, or switch monitoring mode, on hundreds of hosts in one batch;
+   - pick hosts from a pasted list or a CSV file (names, short names, FQDNs, IP addresses or entity IDs; in a table, DMM finds the column that holds the hosts and skips the header row);
    - add or remove tags on any entity selector;
    - close problems, mute vulnerabilities, enable or disable synthetic monitors, revoke API tokens.
 3. **Copy configuration between environments.** Pick any Settings 2.0 schema (auto-tags, maintenance windows, management zones, alerting profiles, notifications, metric events, …), select objects, choose target environments. Each target validates first, existing names are skipped, and failures are reported per object.
 4. **Export everything.** Every table exports to CSV or JSON; settings, dashboards and request naming rules export and import as JSON; Extensions 2.0 zips download exactly as uploaded (signature included) and upload after Dynatrace validates them.
-5. **Look around.** Metric explorer with charts, entity queries, events (and sending deployment events), logs, releases, SLOs, extensions, network zones, audit log.
-6. **Every other endpoint: the API explorer.** All 1305 documented endpoints: 667 of the Environment API v2 and v1 and the Configuration API, and 638 of the Platform APIs (Grail/DQL, Documents, Automation, App Engine, SLOs, …), filterable by section, path, purpose and scope. Pick one, fill in its parameters and body (JSON, text, a file, or multipart), and send it to one or several environments at once. JSON and CSV answers show and download; installers and zips download as files. Changes ask first, and the read-only demo stays read-only. Every call can also be copied as a curl command, with the token left as a shell variable. Platform calls go through a small local proxy (see [Platform APIs](#platform-apis)). The list is generated from the docs tables in `docs/api/` (`node scripts/build-catalog.mjs`), which were read off docs.dynatrace.com page by page; a test fails if the two drift apart or if a path DMM calls is missing.
+5. **See before, check after.** Every change shows a preview of what it will touch and asks first. Afterwards a result window lists what the API answered for each object, with the raw responses to read or download.
+6. **Find anything.** Press Ctrl+K (⌘K) or `/` and type what you want to do ("monitoring mode", "csv", "maintenance"); search covers pages, actions, settings types and DQL queries.
+7. **Look around.** Metric explorer with charts, entity queries, events (and sending deployment events), logs, releases, SLOs, extensions, network zones, audit log.
+8. **Every other endpoint: the API explorer.** All 1305 documented endpoints: 667 of the Environment API v2 and v1 and the Configuration API, and 638 of the Platform APIs (Grail/DQL, Documents, Automation, App Engine, SLOs, …), filterable by section, path, purpose and scope. Pick one, fill in its parameters and body (JSON, text, a file, or multipart), and send it to one or several environments at once. JSON and CSV answers show and download; installers and zips download as files. Changes ask first, and the read-only demo stays read-only. Every call can also be copied as a curl command, with the token left as a shell variable. Platform calls go through a small local proxy (see [Platform APIs](#platform-apis)). The list is generated from the docs tables in `docs/api/` (`node scripts/build-catalog.mjs`), which were read off docs.dynatrace.com page by page; a test fails if the two drift apart or if a path DMM calls is missing.
 
 All requests go **directly from your browser to Dynatrace**. There is no DMM server; the page is static files on GitHub Pages.
 
@@ -112,6 +115,8 @@ Some classic APIs DMM uses are deprecated by Dynatrace but still work, and the p
 | "Cannot reach …" | Most often an ad or privacy blocker: lists such as EasyPrivacy block `*.live.dynatrace.com` because Dynatrace's tracking beacons use it. Allow it for this site. Otherwise the URL is wrong, a VPN is required, or a Managed cluster does not allow cross-site requests (self-host DMM on the cluster's domain). |
 | A copied setting fails in the target | It references an ID (management zone, alerting profile, entity) that only exists in the source. Copy the referenced object first, or fix the ID after copying. |
 | Bulk host changes on thousands of hosts | Filter by host group first; writes go in batches of 100. |
+| A pasted host is "ambiguous" | Two hosts share that short name. Paste the full name or the entity ID instead; DMM never guesses. |
+| Saved DQL queries are missing in another browser | They live in this browser only. Use *Export my queries* and *Import…* to move them. |
 
 ## Build
 
@@ -135,6 +140,17 @@ The hosted site's "Try it live" uses a read-only Playground token stored as the 
 `npm run mock` starts the mock on <http://localhost:8787/e/production> (also `staging`, `development`; token `dt0c01.MOCK…`). Its `/platform/…` paths refuse cross-site browser requests like the real platform domain and take `dt0s16.MOCK…` as Bearer. All its data is invented.
 
 Every push runs the tests on Linux, Windows and macOS and the end-to-end self-test. A push to `main` then deploys GitHub Pages; a tag `v*` attaches the zipped site with its `.sha256` to the GitHub release. The version lives only in `package.json`.
+
+## Changes in 2.4.0
+
+- **Copy settings to another scope**: from the Settings page to the whole environment, host groups or hosts of the same environment. Validated first; existing names are skipped, and a setting that exists once per scope is never overwritten.
+- **DQL queries**: ready-made queries for processes, hosts, problems and logs. Copy them, or run them through `npm run proxy`. Each says whether it ran on a real tenant or comes from the Dynatrace docs.
+- **Your own DQL queries**: save, run, delete, export and import them. They stay in this browser (not encrypted: they hold no secrets).
+- **Hosts from a pasted list or CSV**: *Select from list…* on the Hosts page, then switch monitoring mode, enable or disable. A preview shows each host found before anything is selected.
+- **Search** (Ctrl+K or `/`): pages, actions inside pages, settings types and DQL queries.
+- **A preview and a confirmation before every change**, on every page.
+- **The API's answer after every change**: one row per object (OK or failed, with Dynatrace's message), plus the raw responses.
+- Shortcuts for OS services monitoring and Process availability on the Settings page.
 
 ## Changes in 2.3.0
 

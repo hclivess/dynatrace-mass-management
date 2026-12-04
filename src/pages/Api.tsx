@@ -3,6 +3,7 @@ import { ENDPOINTS, type Endpoint } from "../api/catalog";
 import { parseEnvironmentUrl, platformRootOf } from "../api/environment";
 import { curlCommand, fillPath, parseQuery, pathParameters, platformTarget, type CurlInput } from "../api/explorer";
 import { authorization, Http, type CallResult, type Query } from "../api/http";
+import { explainProxy, platformHttp, PROXY_KEY, savedProxy } from "../store/platform";
 import { clientFor, useAppState, useCurrent } from "../store/state";
 import type { Environment } from "../store/vault";
 import { confirm, download, JsonView, pickFile, useBusy } from "../ui/feedback";
@@ -16,16 +17,6 @@ import { Table } from "../ui/Table";
  * so Platform calls go through scripts/platform-proxy.mjs on the user's machine.
  */
 
-const PROXY_KEY = "dmm.platformProxy";
-const DEFAULT_PROXY = "http://127.0.0.1:8790";
-
-function savedProxy(): string {
-  try {
-    return localStorage.getItem(PROXY_KEY) || DEFAULT_PROXY;
-  } catch {
-    return DEFAULT_PROXY;
-  }
-}
 export function Api() {
   const [chosen, setChosen] = useState<Endpoint | null>(null);
   return (
@@ -92,7 +83,7 @@ function CallForm(props: { endpoint: Endpoint; onBack: () => void }) {
       const options = buildOptions(endpoint, query, accept, body, file, field, formFields);
       const path = fillPath(endpoint.path, params);
       const envs = environments.filter((e) => targets.has(e.id));
-      if (changes && !(await confirm({ title: `${endpoint.method} ${path}`, body: `Send this ${endpoint.method} to ${envs.map((e) => e.name).join(", ")}?`, action: "Send", danger: endpoint.method === "DELETE" }))) return;
+      if (changes && !(await confirm({ title: `${endpoint.method} ${path}`, body: body.trim() ? <pre class="json" style={{ maxHeight: "12rem", overflow: "auto" }}>{body.length > 4000 ? `${body.slice(0, 4000)}…` : body}</pre> : file ? <p>File: {file.name}</p> : undefined, preview: envs.map((e) => ({ name: e.name, change: `${endpoint.method} ${path}` })), action: "Send", danger: endpoint.method === "DELETE" }))) return;
       setOutcomes([]);
       const done: Outcome[] = [];
       for (const env of envs) {
@@ -100,7 +91,7 @@ function CallForm(props: { endpoint: Endpoint; onBack: () => void }) {
           done.push({ env, path, result: await (platform ? platformHttp(env, proxy) : clientFor(env).http).call(endpoint.method, path, options) });
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
-          done.push({ env, path, error: platform && message.startsWith("Cannot reach") ? `Cannot reach the DMM platform proxy at ${proxy}. Start it on this machine with npm run proxy (see the README).` : message });
+          done.push({ env, path, error: platform ? explainProxy(message, proxy) : message });
         }
         setOutcomes([...done]);
       }
@@ -222,13 +213,6 @@ function OutcomeView({ outcome, endpoint }: { outcome: Outcome; endpoint: Endpoi
       )}
     </section>
   );
-}
-
-/** Http for the Platform APIs of one environment, through the local proxy. */
-function platformHttp(env: Environment, proxy: string): Http {
-  const target = platformTarget(env, platformRootOf);
-  if ("error" in target) throw new Error(target.error);
-  return new Http(proxy.trim().replace(/\/+$/, ""), target.token, undefined, env.readOnly === true, { headers: { "X-DMM-Target": target.root } });
 }
 
 interface CurlProps {

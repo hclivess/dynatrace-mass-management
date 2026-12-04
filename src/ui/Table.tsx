@@ -26,6 +26,9 @@ interface TableProps<T> {
   selectable?: boolean;
   /** Rendered above the table with the current selection, for bulk actions. */
   bulk?: (selected: T[], clear: () => void) => ComponentChildren;
+  /** Row keys selected from outside (e.g. a pasted list); the table keeps its own when omitted. */
+  selected?: Set<string>;
+  onSelectedChange?: (keys: Set<string>) => void;
   actions?: (row: T) => ComponentChildren;
   onRowClick?: (row: T) => void;
   empty?: string;
@@ -37,7 +40,9 @@ export function Table<T>(props: TableProps<T>) {
   const { rows, columns, rowKey } = props;
   const [filter, setFilter] = useState("");
   const [sort, setSort] = useState<{ key: string; desc: boolean } | null>(null);
-  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [ownSelected, setOwnSelected] = useState<Set<string>>(new Set());
+  const selected = props.selected ?? ownSelected;
+  const setSelected = props.onSelectedChange ?? setOwnSelected;
   const [limit, setLimit] = useState(PAGE);
 
   const visible = useMemo(() => {

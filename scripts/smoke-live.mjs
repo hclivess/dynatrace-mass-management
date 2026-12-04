@@ -26,7 +26,7 @@ await ctx.route(/^https:/, (route) => {
 const page = await ctx.newPage();
 const errors = [];
 page.on("pageerror", (e) => errors.push(e.message));
-for (const path of ["/", "/hosts", "/activegates", "/network-zones", "/synthetic", "/problems", "/events", "/metrics", "/logs", "/slos", "/releases", "/settings", "/entities", "/dashboards", "/request-naming", "/extensions", "/vulnerabilities", "/tokens", "/audit"]) {
+for (const path of ["/", "/hosts", "/activegates", "/network-zones", "/synthetic", "/problems", "/events", "/metrics", "/logs", "/dql", "/slos", "/releases", "/settings", "/entities", "/dashboards", "/request-naming", "/extensions", "/vulnerabilities", "/tokens", "/audit"]) {
   const t0 = Date.now();
   await page.goto(`http://localhost:4173/#${path}`);
   if (path === "/metrics") await page.getByRole("button", { name: "Query" }).click();

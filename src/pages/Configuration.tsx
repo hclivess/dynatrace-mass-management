@@ -1,7 +1,8 @@
 import { useState } from "preact/hooks";
 import type { DashboardStub } from "../api/types";
 import { useCurrent } from "../store/state";
-import { confirm, Dialog, download, JsonView, notify, readFile, useBusy } from "../ui/feedback";
+import { attempt } from "../api/outcomes";
+import { confirm, Dialog, download, JsonView, readFile, showResults, useBusy } from "../ui/feedback";
 import { useAsync } from "../ui/hooks";
 import { Async, PageHead } from "../ui/Page";
 import { Table } from "../ui/Table";
@@ -24,17 +25,17 @@ export function Dashboards() {
       if (!text) return;
       const parsed: unknown = JSON.parse(text);
       const list = (Array.isArray(parsed) ? parsed : [parsed]) as Record<string, unknown>[];
+      const names = list.map((d) => String((d.dashboardMetadata as { name?: unknown } | undefined)?.name ?? "(no name)"));
+      if (!(await confirm({ title: `Import ${list.length} dashboard(s)?`, preview: names.map((name) => ({ name, change: "new" })), action: "Import" }))) return;
       // The id belongs to the source environment; Dynatrace assigns a new one.
-      for (const d of list) await client.createDashboard({ ...d, id: undefined });
-      notify(`Imported ${list.length} dashboard(s).`);
+      showResults("Dashboards imported", await attempt(list, (d) => names[list.indexOf(d)]!, (d) => client.createDashboard({ ...d, id: undefined })));
       state.reload();
     });
 
   const remove = (rows: DashboardStub[], done: () => void) =>
     run(async () => {
-      if (!(await confirm({ title: `Delete ${rows.length} dashboard(s)?`, body: <p>{rows.map((r) => r.name).join(", ")}</p>, action: "Delete", danger: true }))) return;
-      await Promise.all(rows.map((r) => client.deleteDashboard(r.id)));
-      notify(`${rows.length} deleted.`);
+      if (!(await confirm({ title: `Delete ${rows.length} dashboard(s)?`, body: <p>This cannot be undone. Export them first if you may want them back.</p>, preview: rows.map((r) => ({ name: r.name, change: "deleted" })), action: "Delete", danger: true }))) return;
+      showResults("Dashboards deleted", await attempt(rows, (r) => r.name, (r) => client.deleteDashboard(r.id)));
       done();
       state.reload();
     });
@@ -71,8 +72,8 @@ export function RequestNaming() {
           if (!text) return;
           const parsed: unknown = JSON.parse(text);
           const list = (Array.isArray(parsed) ? parsed : [parsed]) as Record<string, unknown>[];
-          for (const rule of list) await client.createRequestNamingRule({ ...rule, id: undefined, metadata: undefined });
-          notify(`Imported ${list.length} rule(s).`);
+          if (!(await confirm({ title: `Import ${list.length} rule(s)?`, preview: list.map((rule) => ({ name: String(rule.name ?? rule.namingPattern ?? "(no name)"), change: "new" })), action: "Import" }))) return;
+          showResults("Rules imported", await attempt(list, (rule) => String(rule.name ?? rule.namingPattern ?? "(no name)"), (rule) => client.createRequestNamingRule({ ...rule, id: undefined, metadata: undefined })));
           state.reload();
         })}>Import JSON…</button>
       </PageHead>
@@ -84,9 +85,8 @@ export function RequestNaming() {
             bulk={(selected, clear) => (<>
               <button type="button" disabled={busy} onClick={() => run(async () => download(`request-naming-${selected.length}.json`, JSON.stringify(await Promise.all(selected.map((r) => client.requestNamingRule(r.id))), null, 2)))}>Export</button>
               <button type="button" class="danger-outline" disabled={busy} onClick={() => run(async () => {
-                if (!(await confirm({ title: `Delete ${selected.length} rule(s)?`, body: <p>{selected.map((r) => r.name).join(", ")}</p>, action: "Delete", danger: true }))) return;
-                await Promise.all(selected.map((r) => client.deleteRequestNamingRule(r.id)));
-                notify(`${selected.length} deleted.`);
+                if (!(await confirm({ title: `Delete ${selected.length} rule(s)?`, body: <p>This cannot be undone.</p>, preview: selected.map((r) => ({ name: r.name, change: "deleted" })), action: "Delete", danger: true }))) return;
+                showResults("Rules deleted", await attempt(selected, (r) => r.name, (r) => client.deleteRequestNamingRule(r.id)));
                 clear();
                 state.reload();
               })}>Delete</button>

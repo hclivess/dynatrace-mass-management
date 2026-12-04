@@ -1,7 +1,8 @@
 import { useState } from "preact/hooks";
 import type { DtEvent } from "../api/types";
 import { useCurrent } from "../store/state";
-import { Dialog, notify, useBusy } from "../ui/feedback";
+import { attempt } from "../api/outcomes";
+import { confirm, Dialog, showResults, useBusy, type PreviewItem } from "../ui/feedback";
 import { useAsync } from "../ui/hooks";
 import { Async, PageHead, RangeSelect, time } from "../ui/Page";
 import { Table, type Column } from "../ui/Table";
@@ -61,8 +62,24 @@ function IngestDialog(props: { onClose: () => void; onSent: () => void }) {
             const props_ = Object.fromEntries(
               properties.split("\n").map((l) => l.split("=")).filter((p) => p.length >= 2 && p[0]!.trim()).map(([k, ...v]) => [k!.trim(), v.join("=").trim()]),
             );
-            const result = await client.ingestEvent({ eventType, title, entitySelector: entitySelector.trim() || undefined, properties: props_ });
-            notify(`Event accepted for ${result.reportCount} entit${result.reportCount === 1 ? "y" : "ies"}.`);
+            // The entities the selector matches now, so nobody sends an event to the wrong hosts.
+            const selector = entitySelector.trim();
+            let targets: PreviewItem[] = [{ name: "The whole environment", change: "no entity selector" }];
+            if (selector) {
+              try {
+                targets = (await client.entities(selector)).map((en) => ({ name: en.displayName, change: en.entityId }));
+              } catch (err) {
+                targets = [{ name: selector, change: `could not list the entities: ${(err as Error).message}` }];
+              }
+            }
+            const extra = Object.entries(props_).map(([k, v]) => `${k}=${v}`).join(", ");
+            if (!(await confirm({ title: `Send ${eventType} “${title}”?`, body: <p>{extra ? `Properties: ${extra}` : "No properties."}{selector && !targets.length && " The selector matches no entity (seen in the last 72 hours)."}</p>, preview: targets, action: "Send" }))) return;
+            const event = { eventType, title, entitySelector: selector || undefined, properties: props_ };
+            showResults("Event sent", await attempt([event], (ev) => `${ev.eventType} “${ev.title}”`, (ev) => client.ingestEvent(ev), (r) => {
+              const answer = r as { reportCount?: number; eventIngestResults?: { status: string }[] };
+              const statuses = [...new Set((answer.eventIngestResults ?? []).map((x) => x.status))].join(", ");
+              return `Dynatrace accepted it for ${answer.reportCount ?? "?"} entit${answer.reportCount === 1 ? "y" : "ies"}${statuses ? ` (status ${statuses})` : ""}`;
+            }));
             props.onSent();
             props.onClose();
           });

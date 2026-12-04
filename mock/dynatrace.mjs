@@ -40,6 +40,7 @@ function makeEnvironment(name, hostCount, seed) {
     setting("builtin:tags.auto-tagging", "Environment", { name: "Environment", rules: [{ enabled: true, type: "SELECTOR", entitySelector: 'type("HOST")', valueFormat: name, valueNormalization: "Leave text as-is" }] }),
     setting("builtin:tags.auto-tagging", "Kubernetes namespace", { name: "Kubernetes namespace", rules: [] }),
     setting("builtin:alerting.maintenance-window", "Patch Tuesday", { enabled: true, generalProperties: { name: "Patch Tuesday", maintenanceType: "PLANNED", suppression: "DETECT_PROBLEMS_DONT_ALERT", disableSyntheticMonitorExecution: false }, schedule: { scheduleType: "MONTHLY" }, filters: [] }),
+    setting("builtin:os-services-monitoring", "Print spooler", { name: "Print spooler", enabled: true, system: "WINDOWS" }, hosts[0].entityId),
     setting("builtin:management-zones", "checkout", { name: "checkout", rules: [] }),
     ...hosts.slice(0, Math.ceil(hostCount / 6)).map((h) => setting("builtin:host.monitoring", "Monitoring disabled", { enabled: false }, h.entityId)),
   ];
@@ -98,6 +99,8 @@ const SCHEMAS = [
   ["builtin:alerting.profile", "Problem alerting profiles"],
   ["builtin:problem.notifications", "Problem notifications"],
   ["builtin:anomaly-detection.metric-events", "Metric events"],
+  ["builtin:os-services-monitoring", "OS services monitoring"],
+  ["builtin:processavailability", "Process availability"],
   ["builtin:host.monitoring", "Monitoring"],
   ["builtin:host.monitoring.mode", "Monitoring mode"],
   ["builtin:logmonitoring.log-storage-settings", "Log storage"],
@@ -180,9 +183,14 @@ function route(e, method, path, url, body, accept) {
   }
 
   if (method === "GET" && path === "/api/v2/settings/schemas") return ok({ totalCount: SCHEMAS.length, items: SCHEMAS });
+  if (method === "GET" && path.startsWith("/api/v2/settings/schemas/")) {
+    const found = SCHEMAS.find((s) => s.schemaId === decodeURIComponent(path.split("/").pop()));
+    if (found) return ok({ ...found, multiObject: !found.schemaId.startsWith("builtin:host.monitoring") });
+  }
   if (method === "GET" && path === "/api/v2/settings/objects") {
     const ids = (url.searchParams.get("schemaIds") ?? "").split(",").filter(Boolean);
-    const items = e.settings.filter((s) => !ids.length || ids.includes(s.schemaId));
+    const scopes = (url.searchParams.get("scopes") ?? "").split(",").filter(Boolean);
+    const items = e.settings.filter((s) => (!ids.length || ids.includes(s.schemaId)) && (!scopes.length || scopes.includes(s.scope)));
     return ok(page(items, "items", url));
   }
   if (method === "POST" && path === "/api/v2/settings/objects") {
@@ -306,14 +314,18 @@ function route(e, method, path, url, body, accept) {
 const TOKEN = /^(dt0c01\.MOCK|dt0s16\.MOCK)/;
 
 /** The platform domain (/platform/…): a platform token as Bearer only, like Dynatrace. */
-function platformRoute(e, method, path, authorization, body) {
+function platformRoute(e, method, path, authorization, body, query) {
   if (!/^Bearer dt0s16\.MOCK/.test(authorization ?? "")) return { status: 401, body: { error: { code: 401, message: "Platform APIs take a platform token or OAuth bearer token" } } };
   if (method === "GET" && path === "/platform/document/v1/documents") {
     const documents = ["Plant overview", "Host health", "Release board"].map((name, i) => ({ id: `${e.name}-doc-${i + 1}`, name, type: "dashboard", version: 1 }));
     return { status: 200, body: { documents, totalCount: documents.length } };
   }
   if (method === "POST" && path === "/platform/storage/query/v1/query:execute") {
+    if (String(body?.query).startsWith("fetch dt.davis")) return { status: 202, body: { state: "RUNNING", requestToken: encodeURIComponent(body.query) } };
     return { status: 200, body: { state: "SUCCEEDED", result: { records: [{ query: String(body?.query ?? ""), environment: e.name }], metadata: {} } } };
+  }
+  if (method === "GET" && path === "/platform/storage/query/v1/query:poll") {
+    return { status: 200, body: { state: "SUCCEEDED", result: { records: [{ query: decodeURIComponent(query?.get("request-token") ?? ""), environment: e.name }], metadata: {} } } };
   }
   return { status: 404, body: { error: { code: 404, message: `No mock for ${method} ${path}` } } };
 }
@@ -341,7 +353,7 @@ export function createMock() {
     const env = match && environments[match[1]];
     if (!env) return { status: 404, body: { error: { code: 404, message: "Unknown environment" } } };
     if (!TOKEN.test((authorization ?? "").replace(/^(Api-Token|Bearer) /, ""))) return { status: 401, body: { error: { code: 401, message: "Missing or invalid token" } } };
-    if (match[2].startsWith("/platform/")) return platformRoute(env, method, match[2], authorization, body);
+    if (match[2].startsWith("/platform/")) return platformRoute(env, method, match[2], authorization, body, url.searchParams);
     try {
       return route(env, method, match[2], url, body, accept);
     } catch (error) {

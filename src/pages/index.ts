@@ -1,5 +1,6 @@
 import type { FunctionComponent } from "preact";
 import { Dashboards, RequestNaming } from "./Configuration";
+import { Dql } from "./Dql";
 import { Entities } from "./Entities";
 import { Events } from "./Events";
 import { Hosts } from "./Hosts";
@@ -34,6 +35,7 @@ export const PAGES: PageDef[] = [
   { path: "/events", icon: "events", label: "Events", group: "Observe", component: Events, scopes: ["events.read"] },
   { path: "/metrics", icon: "metrics", label: "Metric explorer", group: "Observe", component: Metrics, scopes: ["metrics.read"] },
   { path: "/logs", icon: "logs", label: "Log search", group: "Observe", component: Logs, scopes: ["logs.read"] },
+  { path: "/dql", icon: "dql", label: "DQL queries", group: "Observe", component: Dql },
   { path: "/slos", icon: "slos", label: "SLOs", group: "Observe", component: Slos, scopes: ["slo.read"] },
   { path: "/releases", icon: "releases", label: "Releases", group: "Observe", component: Releases, scopes: ["releases.read"] },
   { path: "/settings", icon: "settings", label: "Settings 2.0", group: "Configuration", component: Settings, scopes: ["settings.read"] },

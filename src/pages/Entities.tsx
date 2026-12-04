@@ -1,7 +1,8 @@
 import { useState } from "preact/hooks";
 import type { Entity } from "../api/types";
 import { useCurrent } from "../store/state";
-import { Dialog, JsonView, notify, useBusy } from "../ui/feedback";
+import { attempt } from "../api/outcomes";
+import { confirm, Dialog, JsonView, showResults, useBusy } from "../ui/feedback";
 import { useAsync } from "../ui/hooks";
 import { Async, PageHead, time } from "../ui/Page";
 import { Table, type Column } from "../ui/Table";
@@ -73,16 +74,24 @@ function TagDialog(props: { entities: Entity[]; mode: "add" | "remove"; onClose:
         onSubmit={(e) => {
           e.preventDefault();
           run(async () => {
-            let matched = 0;
-            // Entity selectors take up to 100 IDs each.
-            for (let i = 0; i < ids.length; i += 100) {
-              const selector = `entityId(${ids.slice(i, i + 100).map((id) => `"${id}"`).join(",")})`;
-              const result = props.mode === "add"
-                ? await client.addTags(selector, [{ key: key.trim(), ...(value.trim() ? { value: value.trim() } : {}) }])
-                : await client.deleteTag(selector, key.trim(), value.trim() || undefined);
-              matched += result.matchedEntitiesCount ?? 0;
-            }
-            notify(`${props.mode === "add" ? "Tagged" : "Untagged"} ${matched} entit${matched === 1 ? "y" : "ies"}.`);
+            const tag = value.trim() ? `${key.trim()}:${value.trim()}` : key.trim();
+            const change = props.mode === "add" ? `+ ${tag}` : value.trim() ? `− ${tag}` : `− every ${key.trim()} tag`;
+            if (!(await confirm({ title: `${props.mode === "add" ? "Add" : "Remove"} tag ${tag} on ${ids.length} entit${ids.length === 1 ? "y" : "ies"}?`, preview: props.entities.map((en) => ({ name: en.displayName, change })), action: props.mode === "add" ? "Add tag" : "Remove tag", danger: props.mode === "remove" }))) return;
+            // Entity selectors take up to 100 IDs each. The API answers per call with a count, not per entity.
+            const batches: string[][] = [];
+            for (let i = 0; i < ids.length; i += 100) batches.push(ids.slice(i, i + 100));
+            const outcomes = await attempt(
+              batches,
+              (b) => (batches.length === 1 ? `${b.length} entit${b.length === 1 ? "y" : "ies"}` : `Entities ${batches.indexOf(b) * 100 + 1}–${batches.indexOf(b) * 100 + b.length}`),
+              (b) => {
+                const selector = `entityId(${b.map((id) => `"${id}"`).join(",")})`;
+                return props.mode === "add"
+                  ? client.addTags(selector, [{ key: key.trim(), ...(value.trim() ? { value: value.trim() } : {}) }])
+                  : client.deleteTag(selector, key.trim(), value.trim() || undefined);
+              },
+              (r, b) => `Dynatrace matched ${(r as { matchedEntitiesCount?: number }).matchedEntitiesCount ?? "?"} of ${b.length}`,
+            );
+            showResults(`Tag ${tag} ${props.mode === "add" ? "added" : "removed"}`, outcomes);
             props.onDone();
             props.onClose();
           });

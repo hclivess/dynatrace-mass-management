@@ -2,7 +2,8 @@ import { useState } from "preact/hooks";
 import { REQUIRED_SCOPES } from "../api/scopes";
 import type { ApiToken, AuditEntry, LogRecord, Release } from "../api/types";
 import { useCurrent } from "../store/state";
-import { confirm, Dialog, notify, useBusy } from "../ui/feedback";
+import { attempt } from "../api/outcomes";
+import { confirm, Dialog, notify, showResults, useBusy } from "../ui/feedback";
 import { useAsync } from "../ui/hooks";
 import { Async, Badge, PageHead, RangeSelect, time } from "../ui/Page";
 import { Table, type Column } from "../ui/Table";
@@ -102,11 +103,17 @@ export function Tokens() {
         {(rows) => (
           <Table name="api-tokens" rows={rows} columns={columns} rowKey={(t) => t.id} selectable
             bulk={(selected, clear) => (<>
-              <button type="button" disabled={busy} onClick={() => run(async () => { await Promise.all(selected.map((t) => client.setTokenEnabled(t.id, false))); notify(`${selected.length} disabled.`); clear(); state.reload(); })}>Disable</button>
+              <button type="button" disabled={busy} onClick={() => run(async () => {
+                const targets = selected.filter((t) => t.enabled);
+                if (!targets.length) return notify("All selected tokens are already disabled.");
+                if (!(await confirm({ title: `Disable ${targets.length} token(s)?`, body: <p>Anything using them stops working until they are enabled again.</p>, preview: targets.map((t) => ({ name: t.name, change: "enabled → disabled" })), action: "Disable", danger: true }))) return;
+                showResults("Tokens disabled", await attempt(targets, (t) => t.name, (t) => client.setTokenEnabled(t.id, false)));
+                clear();
+                state.reload();
+              })}>Disable</button>
               <button type="button" class="danger-outline" disabled={busy} onClick={() => run(async () => {
-                if (!(await confirm({ title: `Delete ${selected.length} token(s)?`, body: <p>Anything using them stops working immediately.</p>, action: "Delete", danger: true }))) return;
-                await Promise.all(selected.map((t) => client.deleteToken(t.id)));
-                notify(`${selected.length} deleted.`);
+                if (!(await confirm({ title: `Delete ${selected.length} token(s)?`, body: <p>Anything using them stops working immediately. This cannot be undone.</p>, preview: selected.map((t) => ({ name: t.name, change: "deleted" })), action: "Delete", danger: true }))) return;
+                showResults("Tokens deleted", await attempt(selected, (t) => t.name, (t) => client.deleteToken(t.id)));
                 clear();
                 state.reload();
               })}>Delete</button>
@@ -150,6 +157,7 @@ function CreateToken(props: { onClose: () => void; onCreated: () => void }) {
         <button type="button" onClick={props.onClose}>Cancel</button>
         <button type="button" class="primary" disabled={busy || !name.trim() || !scopes.size} onClick={() => run(async () => {
           const expiration = days ? new Date(Date.now() + Number(days) * 86_400_000).toISOString() : undefined;
+          if (!(await confirm({ title: `Create token ${name.trim()}?`, preview: [{ name: name.trim(), change: `new, ${expiration ? `expires ${expiration.slice(0, 10)}` : "never expires"}` }, ...[...scopes].map((s) => ({ name: s, change: "scope" }))], action: "Create" }))) return;
           const result = await client.createToken(name.trim(), [...scopes], expiration);
           setCreated(result.token);
           props.onCreated();

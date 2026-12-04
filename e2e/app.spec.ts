@@ -35,8 +35,15 @@ test("disables monitoring on a filtered set of hosts in one batch", async ({ app
   await app.getByPlaceholder("Filter…").fill("payments");
   await app.getByLabel("Select all").check();
   await app.getByRole("button", { name: "Disable monitoring" }).click();
-  await app.getByRole("dialog").getByRole("button", { name: "Disable" }).click();
-  await expect(app.getByText(/Monitoring disabled on \d+ host/)).toBeVisible();
+  const confirmDialog = app.getByRole("dialog");
+  // The preview lists each host and what changes, before anything is written.
+  await expect(confirmDialog.getByLabel("Preview of the change")).toContainText("enabled → disabled");
+  await confirmDialog.getByRole("button", { name: "Disable" }).click();
+  // Then what the API answered, host by host.
+  const results = app.getByRole("dialog", { name: "Monitoring disabled" });
+  await expect(results.getByRole("status")).toHaveText(/All \d+ OK/);
+  await expect(results.getByLabel("API responses")).toContainText("disabled (200");
+  await results.getByRole("button", { name: "Close" }).last().click();
   await app.getByPlaceholder("Filter…").fill("");
   await expect(async () => {
     const after = Number(await app.locator(".tile", { hasText: "Monitoring disabled" }).locator(".value").textContent());
@@ -53,11 +60,33 @@ test("copies auto-tag rules to other environments and skips existing ones", asyn
   const dialog = app.getByRole("dialog");
   await dialog.getByLabel("Development").check();
   await dialog.getByRole("button", { name: /Copy to 1 environment/ }).click();
+  await app.getByRole("dialog").filter({ hasText: "The originals stay" }).getByRole("button", { name: "Copy", exact: true }).click();
   // Development already has rules with the same names, so all three are skipped, none duplicated.
   await expect(dialog.getByText(/Development: 0 created, 3 skipped/)).toBeVisible();
   await dialog.getByLabel("Skip objects whose name already exists in the target").uncheck();
   await dialog.getByRole("button", { name: /Copy to 1 environment/ }).click();
+  await app.getByRole("dialog").filter({ hasText: "The originals stay" }).getByRole("button", { name: "Copy", exact: true }).click();
   await expect(dialog.getByText(/Development: 3 created, 0 skipped/)).toBeVisible();
+});
+
+test("copies a host's setting to the whole environment, once", async ({ app }) => {
+  await withEnvironments(app);
+  await app.goto("/#/settings?schema=builtin:os-services-monitoring");
+  await expect(app.getByRole("heading", { name: "OS services monitoring" })).toBeVisible();
+  await app.getByLabel("Select all").check();
+  await app.getByRole("button", { name: "Copy to scope…" }).click();
+  const dialog = app.getByRole("dialog").filter({ hasText: "another scope" });
+  await dialog.getByLabel("Scope").selectOption("environment");
+  const copy = async () => {
+    await dialog.getByRole("button", { name: "Copy", exact: true }).click();
+    await app.getByRole("dialog").filter({ hasText: "The originals stay" }).getByRole("button", { name: "Copy", exact: true }).click();
+  };
+  await copy();
+  await expect(dialog.getByText(/environment: 1 created, 0 skipped/)).toBeVisible();
+  await copy();
+  await expect(dialog.getByText(/environment: 0 created, 1 skipped/)).toBeVisible();
+  await dialog.getByRole("button", { name: "Close", exact: true }).last().click();
+  await expect(app.locator("tbody tr")).toHaveCount(2);
 });
 
 test("charts a metric query", async ({ app }) => {
@@ -92,7 +121,7 @@ test("remembers environments encrypted and asks for the passphrase", async ({ ap
 
 const PAGES: [string, string][] = [
   ["/hosts", "Hosts"], ["/activegates", "ActiveGates"], ["/network-zones", "Network zones"], ["/synthetic", "Synthetic monitors"],
-  ["/problems", "Problems"], ["/events", "Events"], ["/metrics", "Metric explorer"], ["/logs", "Log search"], ["/slos", "SLOs"],
+  ["/problems", "Problems"], ["/events", "Events"], ["/metrics", "Metric explorer"], ["/logs", "Log search"], ["/dql", "DQL queries"], ["/slos", "SLOs"],
   ["/releases", "Releases"], ["/settings", "Auto-tag rules"], ["/entities", "Entities & tags"], ["/dashboards", "Dashboards (classic)"],
   ["/request-naming", "Request naming"], ["/extensions", "Extensions"], ["/vulnerabilities", "Vulnerabilities"], ["/tokens", "API tokens"], ["/audit", "Audit log"],
 ];
@@ -174,8 +203,8 @@ test("downloads an extension's zip and uploads one after Dynatrace validates it"
   const [chooser] = await Promise.all([app.waitForEvent("filechooser"), app.getByRole("button", { name: "Upload zip…" }).click()]);
   await chooser.setFiles({ name: "custom_uploaded-1.0.0.zip", mimeType: "application/zip", buffer: Buffer.from([0x50, 0x4b, 5, 6, ...new Array(18).fill(0)]) });
   await app.getByRole("dialog").getByRole("button", { name: "Upload" }).click();
-  await expect(app.getByText("custom:com.example.uploaded 1.0.0 uploaded.")).toBeVisible();
-  await expect(app.locator("tbody tr", { hasText: "custom:com.example.uploaded" })).toHaveCount(1);
+  await expect(app.getByRole("dialog", { name: "Extension uploaded" }).getByLabel("API responses")).toContainText("custom:com.example.uploaded 1.0.0 uploaded");
+  await expect(app.locator("main tbody tr", { hasText: "custom:com.example.uploaded" })).toHaveCount(1);
 });
 
 test("API explorer calls any endpoint on several environments, JSON and binary", async ({ app }) => {
@@ -232,6 +261,28 @@ test("API explorer sends Platform calls through the local proxy and offers curl"
   await expect(curl).not.toContainText("MOCK.production");
 });
 
+test("runs a ready-made DQL query through the proxy and shows the rows", async ({ app }) => {
+  await withEnvironments(app, [{ ...ENVIRONMENTS[0]!, platformUrl: `${MOCK}/production`, platformToken: "dt0s16.MOCK.production" }]);
+  await app.addInitScript(() => localStorage.setItem("dmm.platformProxy", "http://127.0.0.1:8797"));
+  await app.goto("/#/dql");
+  await app.getByLabel("Query").selectOption({ label: "Active problems" });
+  await expect(app.getByLabel("DQL", { exact: true })).toHaveValue(/dt\.davis\.problems/);
+  await app.getByRole("button", { name: "Run on Production" }).click();
+  await expect(app.locator("tbody tr")).toHaveCount(1);
+  await expect(app.locator("tbody")).toContainText("dt.davis.problems");
+});
+
+test("a DQL query without a platform token or proxy says what is missing", async ({ app }) => {
+  await withEnvironments(app, [{ ...ENVIRONMENTS[0]!, platformUrl: `${MOCK}/production` }, { ...ENVIRONMENTS[1]!, platformUrl: `${MOCK}/staging`, platformToken: "dt0s16.MOCK.x" }]);
+  await app.addInitScript(() => localStorage.setItem("dmm.platformProxy", "http://127.0.0.1:8799"));
+  await app.goto("/#/dql");
+  await app.getByRole("button", { name: "Run on Production" }).click();
+  await expect(app.locator(".notice.bad")).toContainText("platform token");
+  await app.getByRole("combobox", { name: "Environment" }).selectOption("env-stage");
+  await app.getByRole("button", { name: "Run on Staging" }).click();
+  await expect(app.locator(".notice.bad")).toContainText("npm run proxy");
+});
+
 test("API explorer explains a stopped proxy", async ({ app }) => {
   await withEnvironments(app, [{ ...ENVIRONMENTS[0]!, platformUrl: `${MOCK}/production`, platformToken: "dt0s16.MOCK.production" }]);
   await app.goto("/#/api");
@@ -240,4 +291,66 @@ test("API explorer explains a stopped proxy", async ({ app }) => {
   await app.getByLabel("Platform proxy").fill("http://127.0.0.1:8799");
   await app.getByRole("button", { name: "Send to 1 environment" }).click();
   await expect(app.locator(".api-outcome")).toContainText("Cannot reach the DMM platform proxy at http://127.0.0.1:8799");
+});
+
+test("switches the monitoring mode of hosts pasted as a CSV table, with a preview and the API's answers", async ({ app }) => {
+  await withEnvironments(app);
+  await app.goto("/#/hosts");
+  await expect(app.locator("tbody tr")).toHaveCount(24);
+  await app.getByRole("button", { name: "Select from list…" }).click();
+  const paste = app.getByRole("dialog", { name: "Select hosts from a list" });
+  await paste.getByLabel("Hosts").fill("Server,Owner\ncheckout-production-01,team-a\nCATALOG-PRODUCTION-04,team-b\nghost-99,team-c");
+  await expect(paste).toContainText("2 found, 1 not found");
+  await expect(paste).toContainText("Hosts taken from: Server");
+  await expect(paste).toContainText("first row skipped as column titles");
+  await expect(paste.getByLabel("Preview of the change")).toContainText("catalog-production-04");
+  await expect(paste).toContainText("Not found: ghost-99");
+  await paste.getByRole("button", { name: "Select 2 hosts" }).click();
+
+  await app.getByLabel("Monitoring mode").selectOption("DISCOVERY");
+  const confirmDialog = app.getByRole("dialog", { name: "Switch 2 host(s) to Discovery?" });
+  await expect(confirmDialog.getByLabel("Preview of the change")).toContainText("Full stack → Discovery");
+  await expect(confirmDialog.getByLabel("Preview of the change")).toContainText("Infra only → Discovery");
+  await confirmDialog.getByRole("button", { name: "Switch" }).click();
+  const results = app.getByRole("dialog", { name: "Switched to Discovery" });
+  await expect(results.getByRole("status")).toHaveText("All 2 OK.");
+  await expect(results.getByLabel("API responses")).toContainText("checkout-production-01");
+});
+
+test("search finds an action and opens the page where it is done", async ({ app }) => {
+  await withEnvironments(app);
+  await app.goto("/#/problems");
+  await app.keyboard.press("Control+k");
+  await app.getByLabel("Search pages and actions").fill("paste csv");
+  await app.keyboard.press("Enter");
+  await expect(app).toHaveURL(/#\/hosts\?paste=1$/);
+  await expect(app.getByRole("dialog", { name: "Select hosts from a list" })).toBeVisible();
+  await app.keyboard.press("Escape");
+  await app.getByRole("button", { name: "Search (Ctrl+K)" }).click();
+  await app.getByLabel("Search pages and actions").fill("maintenance");
+  await app.getByRole("listbox", { name: "Results" }).getByRole("option", { name: /Maintenance windows/ }).click();
+  await expect(app).toHaveURL(/#\/settings\?schema=builtin%3Aalerting\.maintenance-window$/);
+});
+
+test("saves an own DQL query, keeps it after a reload, finds it in search and deletes it", async ({ app }) => {
+  await withEnvironments(app);
+  await app.goto("/#/dql");
+  await app.getByLabel("DQL", { exact: true }).fill("fetch logs | limit 3");
+  app.once("dialog", (d) => void d.accept("My log sample"));
+  await app.getByRole("button", { name: "Save as my query…" }).click();
+  const save = app.getByRole("dialog", { name: "Save “My log sample”?" });
+  await expect(save.getByLabel("Preview of the change")).toContainText("new");
+  await save.getByRole("button", { name: "Save" }).click();
+  await app.reload();
+  await app.getByLabel("Query").selectOption({ label: "My log sample" });
+  await expect(app.getByLabel("DQL", { exact: true })).toHaveValue("fetch logs | limit 3");
+
+  await app.keyboard.press("Control+k");
+  await app.getByLabel("Search pages and actions").fill("my log sample");
+  await expect(app.getByRole("listbox", { name: "Results" }).getByRole("option", { name: /My log sample/ })).toBeVisible();
+  await app.keyboard.press("Escape");
+
+  await app.getByRole("button", { name: "Delete" }).click();
+  await app.getByRole("dialog", { name: "Delete “My log sample”?" }).getByRole("button", { name: "Delete" }).click();
+  await expect(app.getByLabel("Query").locator("option", { hasText: "My log sample" })).toHaveCount(0);
 });
