@@ -327,7 +327,93 @@ function platformRoute(e, method, path, authorization, body, query) {
   if (method === "GET" && path === "/platform/storage/query/v1/query:poll") {
     return { status: 200, body: { state: "SUCCEEDED", result: { records: [{ query: decodeURIComponent(query?.get("request-token") ?? ""), environment: e.name }], metadata: {} } } };
   }
+  if (path.startsWith("/platform/automation/v1/")) return automationRoute(e, method, path.slice("/platform/automation/v1".length), body, query);
   return { status: 404, body: { error: { code: 404, message: `No mock for ${method} ${path}` } } };
+}
+
+/** The workflows of one environment, made on first use; production has three, the others one. */
+function workflowsOf(e) {
+  if (e.automation) return e.automation;
+  const make = (n, title, triggerType, isDeployed, trigger) => ({
+    id: `${e.name}-wf-${n}`, title, description: `${title} (${e.name})`, isDeployed, owner: "ops-user", ownerType: "USER", actor: "ops-user", isPrivate: false,
+    triggerType, trigger, type: "STANDARD", schemaVersion: 3, tasks: { report: { name: "report", action: "dynatrace.automations:run-javascript", input: { script: "export default async () => 'ok';" } } },
+    modificationInfo: { lastModifiedBy: "ops@example.com", lastModifiedTime: new Date(now - n * 24 * HOUR).toISOString() },
+  });
+  const workflows = [make(1, "Nightly host report", "Schedule", true, { schedule: { rule: null, trigger: { type: "cron", cron: "0 2 * * *" }, timezone: "UTC", isActive: true } })];
+  if (e.name === "production") {
+    workflows.push(make(2, "Restart on problem", "Event", true, { eventTrigger: { isActive: true, triggerConfiguration: { type: "event", value: { query: "event.kind == \"DAVIS_PROBLEM\"" } } } }));
+    workflows.push(make(3, "Manual cleanup", "Manual", false, {}));
+  }
+  const executions = workflows.filter((w) => w.isDeployed).map((w, i) => ({
+    id: `${w.id}-ex-1`, workflow: w.id, title: w.title, state: i === 1 ? "ERROR" : "SUCCESS", stateInfo: i === 1 ? "Task report failed" : null,
+    startedAt: new Date(now - (i + 1) * HOUR).toISOString(), endedAt: new Date(now - (i + 1) * HOUR + 42_000).toISOString(), triggerType: w.triggerType, user: null,
+  }));
+  e.automation = { workflows, executions, next: 100 };
+  return e.automation;
+}
+
+/** Shape of a workflow in a list or GET: what Dynatrace adds to the definition. */
+function listed(a, w) {
+  const last = a.executions.filter((x) => x.workflow === w.id).sort((x, y) => Date.parse(y.startedAt) - Date.parse(x.startedAt))[0] ?? null;
+  const { actor: _actor, ...rest } = w;
+  return { ...rest, lastExecution: last };
+}
+
+/** AutomationEngine paths as `@dynatrace-sdk/client-automation` 8.10.0 calls them. */
+function automationRoute(e, method, path, body, query) {
+  const a = workflowsOf(e);
+  const json = (b, status = 200) => ({ status, body: b });
+  const missing = (what) => json({ error: { code: 404, message: `${what} not found` } }, 404);
+  if (path === "/workflows" && method === "GET") {
+    const limit = Number(query.get("limit") ?? 100);
+    const offset = Number(query.get("offset") ?? 0);
+    return json({ count: a.workflows.length, results: a.workflows.slice(offset, offset + limit).map((w) => listed(a, w)) });
+  }
+  if (path === "/workflows" && method === "POST") {
+    if (typeof body?.title !== "string" || !body.title.trim()) return json({ error: { code: 400, message: "title: must not be blank" } }, 400);
+    if (body.id && a.workflows.some((w) => w.id === body.id)) return json({ error: { code: 409, message: "A workflow with this id exists" } }, 409);
+    const w = { ...body, id: body.id ?? `${e.name}-wf-${a.next++}`, owner: "token-user", ownerType: "USER", actor: "token-user", isDeployed: body.isDeployed ?? true, triggerType: body.trigger?.schedule ? "Schedule" : body.trigger?.eventTrigger ? "Event" : "Manual", modificationInfo: { lastModifiedBy: "token-user", lastModifiedTime: new Date().toISOString() } };
+    a.workflows.push(w);
+    return json(listed(a, w), 201);
+  }
+  if (path === "/executions" && method === "GET") {
+    const since = Date.parse(query.get("startedAt__gte") ?? "") || 0;
+    const workflow = query.get("workflow");
+    const results = a.executions.filter((x) => Date.parse(x.startedAt) >= since && (!workflow || x.workflow === workflow));
+    return json({ count: results.length, results: results.slice(0, Number(query.get("limit") ?? 100)) });
+  }
+  const cancel = path.match(/^\/executions\/([^/]+)\/cancel$/);
+  if (cancel && method === "POST") {
+    const x = a.executions.find((x) => x.id === decodeURIComponent(cancel[1]));
+    if (!x) return missing("Execution");
+    if (x.state !== "RUNNING") return json({ error: { code: 409, message: "Only a running execution can be cancelled" } }, 409);
+    Object.assign(x, { state: "CANCELLED", endedAt: new Date().toISOString() });
+    return { status: 204, body: undefined };
+  }
+  const m = path.match(/^\/workflows\/([^/]+)(\/run|\/export)?$/);
+  const w = m && a.workflows.find((x) => x.id === decodeURIComponent(m[1]));
+  if (!m) return missing("Path");
+  if (!w) return missing("Workflow");
+  if (m[2] === "/export" && method === "GET") {
+    const { isDeployed: _d, modificationInfo: _m, triggerType: _t, ...exported } = w;
+    return json(exported);
+  }
+  if (m[2] === "/run" && method === "POST") {
+    const x = { id: `${w.id}-ex-${a.next++}`, workflow: w.id, title: w.title, state: "RUNNING", stateInfo: null, startedAt: new Date().toISOString(), endedAt: null, triggerType: "Manual", user: "token-user" };
+    a.executions.push(x);
+    return json(x, 201);
+  }
+  if (!m[2] && method === "PATCH") {
+    Object.assign(w, body, { modificationInfo: { lastModifiedBy: "token-user", lastModifiedTime: new Date().toISOString() } });
+    return json(listed(a, w));
+  }
+  if (!m[2] && method === "DELETE") {
+    if (query.get("trash") !== "true") return json({ error: { code: 400, message: "The mock only moves workflows to the trash" } }, 400);
+    a.workflows = a.workflows.filter((x) => x !== w);
+    return { status: 204, body: undefined };
+  }
+  if (!m[2] && method === "GET") return json(listed(a, w));
+  return missing("Path");
 }
 /** The smallest valid zip (end-of-central-directory record only): what a download returns. */
 const EMPTY_ZIP = new Uint8Array([0x50, 0x4b, 0x05, 0x06, ...new Array(18).fill(0)]);

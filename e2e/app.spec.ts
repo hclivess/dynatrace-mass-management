@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { ENVIRONMENTS, expect, MOCK, test, withEnvironments } from "./fixtures";
 
 test("adds an environment through the form and checks its token", async ({ app }) => {
@@ -353,4 +354,81 @@ test("saves an own DQL query, keeps it after a reload, finds it in search and de
   await app.getByRole("button", { name: "Delete" }).click();
   await app.getByRole("dialog", { name: "Delete “My log sample”?" }).getByRole("button", { name: "Delete" }).click();
   await expect(app.getByLabel("Query").locator("option", { hasText: "My log sample" })).toHaveCount(0);
+});
+
+test("workflows: runs, cancels, deactivates, copies to other environments, exports, imports and moves to trash", async ({ app }) => {
+  await withEnvironments(app, [
+    { ...ENVIRONMENTS[0]!, platformUrl: `${MOCK}/production`, platformToken: "dt0s16.MOCK.production" },
+    ENVIRONMENTS[1]!,
+    { ...ENVIRONMENTS[2]!, platformUrl: `${MOCK}/development`, platformToken: "dt0s16.MOCK.development" },
+  ]);
+  await app.addInitScript(() => localStorage.setItem("dmm.platformProxy", "http://127.0.0.1:8797"));
+  await app.goto("/#/workflows");
+  await expect(app.locator("main h1")).toHaveText("Workflows");
+  const workflow = (title: string) => app.locator("tr", { hasText: title }).first();
+  await expect(workflow("Manual cleanup")).toContainText("inactive");
+  await expect(workflow("Restart on problem")).toContainText("error");
+  await expect(app.locator("tr", { hasText: "Task report failed" })).toContainText("42");
+
+  // Run a deactivated workflow by hand, then cancel the execution it started.
+  await workflow("Manual cleanup").getByLabel("Select row").check();
+  await app.getByRole("button", { name: "Run now" }).click();
+  await app.getByRole("dialog").getByRole("button", { name: "Run", exact: true }).click();
+  const started = app.getByRole("dialog", { name: "Workflows started" });
+  await expect(started.getByLabel("API responses")).toContainText("started execution production-wf-3-ex-");
+  await started.getByRole("button", { name: "Close" }).last().click();
+  const execution = app.locator("tr", { hasText: "Manual cleanup" }).last();
+  await expect(execution).toContainText("running");
+  await workflow("Manual cleanup").getByLabel("Select row").uncheck();
+  await execution.getByLabel("Select row").check();
+  await app.getByRole("button", { name: "Cancel 1 running execution" }).click();
+  await app.getByRole("dialog").getByRole("button", { name: "Cancel executions" }).click();
+  await app.getByRole("dialog", { name: "Executions cancelled" }).getByRole("button", { name: "Close" }).last().click();
+  await expect(execution).toContainText("cancelled");
+
+  // Deactivate one.
+  await workflow("Restart on problem").getByLabel("Select row").check();
+  await app.getByRole("button", { name: "Deactivate" }).click();
+  await app.getByRole("dialog").getByRole("button", { name: "Deactivate", exact: true }).click();
+  await app.getByRole("dialog", { name: "Workflows deactivated" }).getByRole("button", { name: "Close" }).last().click();
+  await expect(workflow("Restart on problem")).toContainText("inactive");
+
+  // Copy two: development already has "Nightly host report"; staging has no platform URL.
+  await workflow("Restart on problem").getByLabel("Select row").check();
+  await workflow("Nightly host report").getByLabel("Select row").check();
+  await app.getByRole("button", { name: "Copy to environments…" }).click();
+  const dialog = app.getByRole("dialog", { name: /Copy 2 workflows/ });
+  await dialog.getByLabel("Staging").check();
+  await dialog.getByLabel("Development").check();
+  await dialog.getByRole("button", { name: "Copy to 2 environments" }).click();
+  await app.getByRole("dialog").filter({ hasText: "The originals stay" }).getByRole("button", { name: "Copy", exact: true }).click();
+  await expect(dialog.getByText(/Development: 1 created, 1 skipped/)).toBeVisible();
+  await expect(dialog.locator("li", { hasText: "Staging" })).toContainText(/1 failed.*platform/is);
+
+  await dialog.getByRole("button", { name: "Close", exact: true }).last().click();
+
+  // Export both, then import the file back: the copies arrive deactivated.
+  const [file] = await Promise.all([app.waitForEvent("download"), app.getByRole("button", { name: "Export", exact: true }).click()]);
+  const exported = JSON.parse(readFileSync(await file.path(), "utf8")) as { title: string; tasks?: unknown }[];
+  expect(exported.map((w) => w.title).sort()).toEqual(["Nightly host report", "Restart on problem"]);
+  expect(exported[0]!.tasks).toBeTruthy();
+  const [chooser] = await Promise.all([app.waitForEvent("filechooser"), app.getByRole("button", { name: "Import JSON…" }).click()]);
+  await chooser.setFiles({ name: "workflows.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify([{ ...exported[0]!, title: "Imported report" }])) });
+  await expect(app.getByRole("dialog").getByLabel("Preview of the change")).toContainText("new, deactivated");
+  await app.getByRole("dialog").getByRole("button", { name: "Import", exact: true }).click();
+  await app.getByRole("dialog", { name: "Workflows imported" }).getByRole("button", { name: "Close" }).last().click();
+  await expect(workflow("Imported report")).toContainText("inactive");
+
+  // Move the imported one to the trash.
+  await workflow("Imported report").getByLabel("Select row").check();
+  await app.getByRole("button", { name: "Move to trash" }).click();
+  await app.getByRole("dialog").getByRole("button", { name: "Move to trash" }).click();
+  await app.getByRole("dialog", { name: "Workflows moved to trash" }).getByRole("button", { name: "Close" }).last().click();
+  await expect(app.locator("tr", { hasText: "Imported report" })).toHaveCount(0);
+});
+
+test("workflows without a platform token say what is missing", async ({ app }) => {
+  await withEnvironments(app, [{ ...ENVIRONMENTS[0]!, platformUrl: `${MOCK}/production` }]);
+  await app.goto("/#/workflows");
+  await expect(app.locator(".error-box").first()).toContainText("platform token");
 });

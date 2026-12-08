@@ -1,6 +1,7 @@
 import type { FunctionComponent } from "preact";
 import { Dashboards, RequestNaming } from "./Configuration";
 import { Dql } from "./Dql";
+import { Workflows } from "./Workflows";
 import { Entities } from "./Entities";
 import { Events } from "./Events";
 import { Hosts } from "./Hosts";
@@ -45,6 +46,7 @@ export const PAGES: PageDef[] = [
   { path: "/extensions", icon: "extensions", label: "Extensions", group: "Configuration", component: Extensions, scopes: ["extensions.read"] },
   { path: "/vulnerabilities", icon: "vulnerabilities", label: "Vulnerabilities", group: "Security", component: Vulnerabilities, scopes: ["securityProblems.read"] },
   { path: "/tokens", icon: "tokens", label: "API tokens", group: "Security", component: Tokens, scopes: ["apiTokens.read"] },
+  { path: "/workflows", icon: "workflows", label: "Workflows", group: "Configuration", component: Workflows },
   { path: "/api", icon: "api", label: "API explorer", group: "Configuration", component: Api },
   { path: "/audit", icon: "audit", label: "Audit log", group: "Security", component: Audit, scopes: ["auditLogs.read"] },
 ];

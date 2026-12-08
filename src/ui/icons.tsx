@@ -11,6 +11,7 @@ const PATHS: Record<string, string> = {
   metrics: "M4 20V10M10 20V4M16 20v-7M22 20H2",
   logs: "M5 5h14M5 10h14M5 15h9M5 20h6",
   dql: "M4 5l5 5-5 5M11 17h9",
+  workflows: "M4 4h6v6H4zM14 14h6v6h-6zM7 10v4a3 3 0 003 3h4M17 14v-4a3 3 0 00-3-3h-4",
   slos: "M12 3a9 9 0 109 9M12 7a5 5 0 105 5M12 11a1 1 0 101 1M12 12l7-7",
   releases: "M20 12l-8 8-9-9V3h8zM7.5 7.5h.01",
   settings: "M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M8 10v4M16 16v4",
