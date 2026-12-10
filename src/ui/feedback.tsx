@@ -300,6 +300,21 @@ export function readFile(accept = ".json,application/json"): Promise<string | nu
   });
 }
 
+/** Like readFile, but the picker allows several files; resolves to their texts (empty if cancelled). */
+export function readFiles(accept = ".json,application/json"): Promise<string[]> {
+  return new Promise((resolve) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = accept;
+    input.multiple = true;
+    input.onchange = () => {
+      const files = [...(input.files ?? [])];
+      Promise.all(files.map((f) => f.text())).then(resolve, () => resolve([]));
+    };
+    input.click();
+  });
+}
+
 /** Runs async work while disabling the trigger, and reports failures as a toast. */
 export function useBusy(): [boolean, (work: () => Promise<void>) => Promise<void>] {
   const [busy, setBusy] = useState(false);

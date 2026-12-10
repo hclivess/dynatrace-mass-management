@@ -146,6 +146,11 @@ The hosted site's "Try it live" uses a read-only Playground token stored as the 
 
 Every push runs the tests on Linux, Windows and macOS and the end-to-end self-test. A push to `main` then deploys GitHub Pages; a tag `v*` attaches the zipped site with its `.sha256` to the GitHub release. The version lives only in `package.json`.
 
+## Changes in 2.6.1
+
+- **Import several dashboards at once**: *Import JSON…* on the Dashboards page now takes several files in one go (each one dashboard, or an array from DMM's export), with the same option to update dashboards that already exist instead of duplicating them.
+- **One-file download**: each release now also has `dmm-<version>.html`, the whole app in one file. Download it and double-click.
+
 ## Changes in 2.6.0
 
 Requests from the Dynatrace Community forum.

@@ -218,6 +218,26 @@ test("changes a dashboard's owner and copies dashboards without duplicating them
   await expect(results.getByLabel("API responses")).toContainText("exists, skipped");
 });
 
+test("imports several dashboard files at once and updates the one that exists", async ({ app }) => {
+  await withEnvironments(app, [ENVIRONMENTS[1]!]);
+  await app.goto("/#/dashboards");
+  await expect(app.locator("tbody tr")).toHaveCount(2);
+  const file = (name: string, owner: string) => ({ name: `${name}.json`, mimeType: "application/json", buffer: Buffer.from(JSON.stringify({ dashboardMetadata: { name, owner, shared: false }, tiles: [] })) });
+  const [chooser] = await Promise.all([app.waitForEvent("filechooser"), app.getByRole("button", { name: "Import JSON…" }).click()]);
+  await chooser.setFiles([file("Shop overview", "new.owner@example.com"), file("Capacity", "ops@example.com")]);
+  const dialog = app.getByRole("dialog", { name: "Import 2 dashboard(s)" });
+  await expect(dialog).toContainText("1 of them have the same name");
+  await dialog.getByLabel(/Update those instead of creating duplicates/).check();
+  await dialog.getByRole("button", { name: "Import…" }).click();
+  const confirmDialog = app.getByRole("dialog", { name: "Import 2 dashboard(s)?" });
+  await expect(confirmDialog.getByLabel("Preview of the change")).toContainText("replaces the existing one");
+  await confirmDialog.getByRole("button", { name: "Import" }).click();
+  await expect(app.getByRole("dialog", { name: "Dashboards imported" }).getByRole("status")).toHaveText(/All 2 OK/);
+  await app.getByRole("dialog", { name: "Dashboards imported" }).getByRole("button", { name: "Close" }).last().click();
+  await expect(app.locator("tbody tr")).toHaveCount(3);
+  await expect(app.locator("tbody tr", { hasText: "Shop overview" })).toContainText("new.owner@example.com");
+});
+
 test("flags API tokens that expire soon", async ({ app }) => {
   await withEnvironments(app);
   await app.goto("/#/tokens");

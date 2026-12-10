@@ -5,7 +5,7 @@ import { attempt, type Outcome } from "../api/outcomes";
 import { planCopy, type CopyStep } from "../api/copyplan";
 import type { Dynatrace } from "../api/dynatrace";
 import { CopyToEnvironments } from "../ui/CopyDialog";
-import { confirm, Dialog, download, JsonView, readFile, showResults, useBusy } from "../ui/feedback";
+import { confirm, Dialog, download, JsonView, readFile, readFiles, showResults, useBusy } from "../ui/feedback";
 import { useAsync } from "../ui/hooks";
 import { Async, PageHead } from "../ui/Page";
 import { Table } from "../ui/Table";
@@ -27,10 +27,10 @@ export function Dashboards() {
 
   const pickImport = () =>
     run(async () => {
-      const text = await readFile();
-      if (!text) return;
-      const parsed: unknown = JSON.parse(text);
-      setImporting((Array.isArray(parsed) ? parsed : [parsed]) as Record<string, unknown>[]);
+      // One file or several; each may hold one dashboard or an array (DMM's multi-dashboard export).
+      const texts = await readFiles();
+      if (!texts.length) return;
+      setImporting(texts.flatMap((text) => { const parsed: unknown = JSON.parse(text); return (Array.isArray(parsed) ? parsed : [parsed]) as Record<string, unknown>[]; }));
     });
 
   const remove = (rows: DashboardStub[], done: () => void) =>
