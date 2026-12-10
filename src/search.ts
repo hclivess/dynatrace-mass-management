@@ -25,6 +25,7 @@ export interface SearchEntry {
 
 /** Actions inside pages, by the words people use for them. */
 const ACTIONS: SearchEntry[] = [
+  { title: "Change how often synthetic monitors run", where: "Synthetic monitors · filter by tag, select, then Frequency…", path: "/synthetic", keywords: "frequency interval minutes every http browser monitor bulk schedule" },
   { title: "Edit one field on many settings objects (alerting profiles, metric events, …)", where: "Settings 2.0 · select objects, then Edit field…", path: "/settings", params: { schema: "builtin:alerting.profile" }, keywords: "bulk edit change update alerting profile delay severity rename replace text find metric events field value" },
   { title: "Enable process group availability alerting in bulk", where: "Entities & tags · query type(PROCESS_GROUP), select groups, then Availability alerting…", path: "/entities", keywords: "process group availability monitoring alert unavailable instances pgi bulk enable" },
   { title: "Export problems of the last 60 or 90 days for Excel", where: "Problems · pick the range and status, then Export", path: "/problems", keywords: "excel csv report history months download problem list" },

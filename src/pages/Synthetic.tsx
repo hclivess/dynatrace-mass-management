@@ -2,7 +2,7 @@ import { useState } from "preact/hooks";
 import type { Dynatrace } from "../api/dynatrace";
 import { planCopy } from "../api/copyplan";
 import { attempt, type Outcome } from "../api/outcomes";
-import { alertingOn, parseTags, portable, tagText, withAlerting, withLocations, withTags } from "../api/synthetic";
+import { alertingOn, FREQUENCIES, frequencyLabel, parseTags, portable, tagText, withAlerting, withFrequency, withLocations, withTags } from "../api/synthetic";
 import type { SyntheticMonitor } from "../api/types";
 import { useCurrent } from "../store/state";
 import { CopyToEnvironments } from "../ui/CopyDialog";
@@ -18,7 +18,7 @@ interface Row extends SyntheticMonitor {
 type Definition = Record<string, unknown>;
 
 /**
- * Synthetic monitors: enable or disable, add and remove tags, switch outage alerting, export the
+ * Synthetic monitors: enable or disable, add and remove tags, change frequency and locations, switch outage alerting, export the
  * full definitions (scripts included), import them, and copy them to other environments.
  */
 export function Synthetic() {
@@ -37,6 +37,7 @@ export function Synthetic() {
   const [tagging, setTagging] = useState<Row[] | null>(null);
   const [locating, setLocating] = useState<Row[] | null>(null);
   const [alerting, setAlerting] = useState<Row[] | null>(null);
+  const [timing, setTiming] = useState<Row[] | null>(null);
   const [copying, setCopying] = useState<Row[] | null>(null);
 
   const toggle = (rows: Row[], enabled: boolean, done: () => void) =>
@@ -99,6 +100,7 @@ export function Synthetic() {
               <button type="button" disabled={busy} onClick={() => toggle(selected, true, clear)}>Enable</button>
               <button type="button" class="danger-outline" disabled={busy} onClick={() => toggle(selected, false, clear)}>Disable</button>
               <button type="button" disabled={busy} onClick={() => setTagging(selected)}>Tags…</button>
+              <button type="button" disabled={busy} onClick={() => setTiming(selected)}>Frequency…</button>
               <button type="button" disabled={busy} onClick={() => setLocating(selected)}>Locations…</button>
               <button type="button" disabled={busy} onClick={() => setAlerting(selected)}>Outage alerting…</button>
               <button type="button" disabled={busy} onClick={() => exportRows(selected)}>Export</button>
@@ -108,6 +110,7 @@ export function Synthetic() {
       </Async>
       {viewing && <Dialog wide title={viewing.name} onClose={() => setViewing(null)}><JsonView value={viewing.data} /></Dialog>}
       {locating && <LocationsDialog monitors={locating} onClose={() => setLocating(null)} />}
+      {timing && <FrequencyDialog monitors={timing} onClose={() => setTiming(null)} onDone={state.reload} />}
       {tagging && <TagsDialog monitors={tagging} onClose={() => setTagging(null)} onDone={state.reload} />}
       {alerting && <AlertingDialog monitors={alerting} onClose={() => setAlerting(null)} />}
       {copying && (
@@ -270,6 +273,72 @@ function AlertingDialog(props: { monitors: Row[]; onClose: () => void }) {
         <button type="button" onClick={props.onClose}>Cancel</button>
         <button type="button" class="danger-outline" disabled={busy} onClick={() => set(false)}>Turn off</button>
         <button type="button" class="primary" disabled={busy} onClick={() => set(true)}>Turn on</button>
+      </div>
+    </Dialog>
+  );
+}
+
+/** Changes how often the selected monitors run, showing each one's current frequency first. */
+function FrequencyDialog(props: { monitors: Row[]; onClose: () => void; onDone: () => void }) {
+  const { client } = useCurrent()!;
+  const [busy, run] = useBusy();
+  const [minutes, setMinutes] = useState("");
+  const data = useAsync(() => Promise.all(props.monitors.map((m) => client.syntheticMonitor(m.entityId).then((def) => ({ monitor: m, def })))), [client, props.monitors]);
+  const target = minutes === "" ? null : Number(minutes);
+  const plan = (data.data ?? []).map(({ monitor, def }) => {
+    const before = def.frequencyMin as number | undefined;
+    if (target === null) return { monitor, def, before, note: "", next: null as Record<string, unknown> | null };
+    if (before === target) return { monitor, def, before, note: "no change", next: null };
+    try {
+      return { monitor, def, before, note: "", next: withFrequency(def, target) };
+    } catch (e) {
+      return { monitor, def, before, note: (e as Error).message, next: null };
+    }
+  });
+  const changing = plan.filter((p) => p.next);
+  const apply = () =>
+    run(async () => {
+      if (target === null) return;
+      if (!(await confirm({
+        title: `Run ${changing.length} monitor(s) ${frequencyLabel(target)}?`,
+        body: <p>A shorter interval uses more synthetic actions or requests and so more of your licence.</p>,
+        preview: changing.map((p) => ({ name: p.monitor.name, change: `${frequencyLabel(p.before)} → ${frequencyLabel(target)}` })),
+        action: "Change frequency",
+      }))) return;
+      const outcomes = await attempt(changing, (p) => p.monitor.name, (p) => client.updateSyntheticMonitor(p.monitor.entityId, p.next!), (_, p) => `${frequencyLabel(p.before)} → ${frequencyLabel(target)}`);
+      props.onClose();
+      props.onDone();
+      showResults("Monitor frequency changed", outcomes);
+    });
+  return (
+    <Dialog title={`Frequency of ${props.monitors.length} monitor(s)`} onClose={props.onClose}>
+      <label class="field">
+        <span>Run</span>
+        <select aria-label="Run" value={minutes} onChange={(e) => setMinutes(e.currentTarget.value)}>
+          <option value="">Choose…</option>
+          {FREQUENCIES.map((f) => <option key={f} value={String(f)}>{frequencyLabel(f)}</option>)}
+        </select>
+      </label>
+      <Async state={data} what="Reading monitor definitions">
+        {() => (
+          <table class="compact">
+            <thead><tr><th>Monitor</th><th>Type</th><th>Now</th><th>After</th></tr></thead>
+            <tbody>
+              {plan.map((p) => (
+                <tr key={p.monitor.entityId}>
+                  <td>{p.monitor.name}</td>
+                  <td>{humanize(String(p.def.type ?? ""))}</td>
+                  <td>{frequencyLabel(p.before)}</td>
+                  <td>{p.next ? frequencyLabel(target) : <span class="muted">{p.note}</span>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </Async>
+      <div class="actions">
+        <button type="button" onClick={props.onClose}>Cancel</button>
+        <button type="button" class="primary" disabled={busy || !changing.length} onClick={apply}>{`Change ${changing.length} monitor(s)`}</button>
       </div>
     </Dialog>
   );

@@ -25,7 +25,7 @@ Try it without a Dynatrace account:
    - turn process group availability alerting on or off for many process groups at once;
    - change one field on many Settings 2.0 objects (a delay in every alerting profile's rules, a name prefix, a flag), set to a value or by find and replace;
    - put selected hosts into a maintenance window; end, extend, enable, disable or delete maintenance windows, and clear out the expired ones;
-   - enable or disable synthetic monitors, add or remove their tags and locations, turn their outage alerting on or off;
+   - enable or disable synthetic monitors, change how often they run, add or remove their tags and locations, turn their outage alerting on or off;
    - give dashboards a new owner;
    - close problems (and export up to 90 days of them), mute vulnerabilities, revoke API tokens.
 3. **Copy configuration between environments.** Pick any Settings 2.0 schema (auto-tags, maintenance windows, management zones, alerting profiles, notifications, metric events, …), select objects, choose target environments. Each target validates first, existing names are skipped, and failures are reported per object.
@@ -147,6 +147,10 @@ The hosted site's "Try it live" uses a read-only Playground token stored as the 
 `npm run mock` starts the mock on <http://localhost:8787/e/production> (also `staging`, `development`; token `dt0c01.MOCK…`). Its `/platform/…` paths refuse cross-site browser requests like the real platform domain and take `dt0s16.MOCK…` as Bearer. All its data is invented.
 
 Every push runs the tests on Linux, Windows and macOS and the end-to-end self-test. A push to `main` then deploys GitHub Pages; a tag `v*` attaches the zipped site with its `.sha256` to the GitHub release. The version lives only in `package.json`.
+
+## Changes in 2.7.1
+
+- **Synthetic monitor frequency in bulk**: filter the Synthetic page (for example by a tag), select all, then *Frequency…*. Each monitor shows how often it runs now; pick every 1 minute to every 4 hours, or on demand only. Browser monitors that cannot run that often are left out and say why.
 
 ## Changes in 2.7.0
 

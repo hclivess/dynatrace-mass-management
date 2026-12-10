@@ -57,6 +57,22 @@ export function withAlerting(def: Definition, on: boolean): Definition {
   return { ...def, anomalyDetection: { ...anomaly, outageHandling: { ...outage, globalOutage: on, localOutage: on } } };
 }
 
+/** Execution frequencies the Synthetic API accepts, in minutes; 0 means on demand only. */
+export const FREQUENCIES = [0, 1, 2, 5, 10, 15, 30, 60, 120, 240];
+
+export function frequencyLabel(minutes: unknown): string {
+  if (typeof minutes !== "number") return "(unknown)";
+  if (minutes === 0) return "on demand only";
+  return minutes % 60 === 0 && minutes >= 60 ? `every ${minutes / 60} h` : `every ${minutes} min`;
+}
+
+/** The definition with a new frequency. Browser monitors run at most every 5 minutes. */
+export function withFrequency(def: Definition, minutes: number): Definition {
+  if (!FREQUENCIES.includes(minutes)) throw new Error(`${minutes} min is not a frequency Dynatrace offers.`);
+  if (def.type === "BROWSER" && minutes > 0 && minutes < 5) throw new Error("Browser monitors run at most every 5 minutes.");
+  return { ...def, frequencyMin: minutes };
+}
+
 /**
  * The definition without what belongs to the source environment: its ID, the zones and apps
  * Dynatrace assigned, and the step list it derives from the script. Private locations keep their

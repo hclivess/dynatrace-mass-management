@@ -194,6 +194,22 @@ test("adds a tag to synthetic monitors and switches their outage alerting", asyn
   await expect(app.getByRole("dialog", { name: "Outage alerting off" }).getByRole("status")).toHaveText(/All 2 OK/);
 });
 
+test("changes how often synthetic monitors run, refusing what a browser monitor cannot do", async ({ app }) => {
+  await withEnvironments(app);
+  await app.goto("/#/synthetic");
+  await app.getByLabel("Select all").check();
+  await app.getByRole("button", { name: "Frequency…" }).click();
+  const dialog = app.getByRole("dialog", { name: "Frequency of 2 monitor(s)" });
+  await expect(dialog.locator("tr", { hasText: "API health" })).toContainText("every 5 min");
+  await dialog.getByLabel("Run").selectOption("2");
+  await expect(dialog.locator("tr", { hasText: "Checkout journey" })).toContainText("at most every 5 minutes");
+  await dialog.getByRole("button", { name: "Change 1 monitor(s)" }).click();
+  await app.getByRole("dialog", { name: /Run 1 monitor\(s\) every 2 min/ }).getByRole("button", { name: "Change frequency" }).click();
+  const results = app.getByRole("dialog", { name: "Monitor frequency changed" });
+  await expect(results.getByRole("status")).toHaveText(/All 1 OK/);
+  await expect(results.getByLabel("API responses")).toContainText("every 5 min → every 2 min");
+});
+
 test("adds a new private location to every selected synthetic monitor", async ({ app }) => {
   await withEnvironments(app);
   await app.goto("/#/synthetic");

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { planCopy } from "../src/api/copyplan";
-import { alertingOn, parseTags, portable, withAlerting, withLocations, withTags } from "../src/api/synthetic";
+import { alertingOn, frequencyLabel, parseTags, portable, withAlerting, withFrequency, withLocations, withTags } from "../src/api/synthetic";
 
 describe("synthetic tags", () => {
   it("parses a typed list", () => {
@@ -54,5 +54,23 @@ describe("withLocations", () => {
     expect(r.threshold).toBe(1);
     expect((r.definition.anomalyDetection as any).outageHandling.localOutagePolicy).toEqual({ affectedLocations: 1, consecutiveRuns: 3 });
     expect(() => withLocations(def, [], ["A", "B"])).toThrow(/at least one/);
+  });
+});
+
+describe("withFrequency", () => {
+  it("sets the frequency and keeps the rest", () => {
+    const def = { type: "HTTP", name: "a", frequencyMin: 1, script: {} };
+    expect(withFrequency(def, 2)).toEqual({ ...def, frequencyMin: 2 });
+  });
+  it("refuses intervals Dynatrace does not offer and too-fast browser monitors", () => {
+    expect(() => withFrequency({ type: "HTTP" }, 3)).toThrow(/not a frequency/);
+    expect(() => withFrequency({ type: "BROWSER" }, 1)).toThrow(/every 5 minutes/);
+    expect(withFrequency({ type: "BROWSER" }, 0).frequencyMin).toBe(0);
+  });
+  it("labels frequencies in words", () => {
+    expect(frequencyLabel(0)).toBe("on demand only");
+    expect(frequencyLabel(2)).toBe("every 2 min");
+    expect(frequencyLabel(120)).toBe("every 2 h");
+    expect(frequencyLabel(undefined)).toBe("(unknown)");
   });
 });
