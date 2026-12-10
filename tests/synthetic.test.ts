@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { planCopy } from "../src/api/copyplan";
-import { alertingOn, parseTags, portable, withAlerting, withTags } from "../src/api/synthetic";
+import { alertingOn, parseTags, portable, withAlerting, withLocations, withTags } from "../src/api/synthetic";
 
 describe("synthetic tags", () => {
   it("parses a typed list", () => {
@@ -37,5 +37,22 @@ describe("synthetic alerting and copies", () => {
     expect(plan.map((s) => s.action)).toEqual(["create", "skip"]);
     const over = planCopy(["b"], (x) => x, [{ id: "1", name: "b" }], true);
     expect(over[0]).toMatchObject({ action: "replace", targetId: "1" });
+  });
+});
+
+describe("withLocations", () => {
+  const def = { name: "m", locations: ["A", "B"], anomalyDetection: { outageHandling: { localOutage: true, localOutagePolicy: { affectedLocations: 2, consecutiveRuns: 3 } } } };
+  it("adds a new private location once and keeps the rest", () => {
+    const r = withLocations(def, ["P", "A"], []);
+    expect(r.definition.locations).toEqual(["A", "B", "P"]);
+    expect(r.added).toEqual(["P"]);
+    expect(r.threshold).toBeUndefined();
+  });
+  it("lowers an 'N locations' rule that no longer fits, and refuses to remove the last location", () => {
+    const r = withLocations(def, [], ["B"]);
+    expect(r.definition.locations).toEqual(["A"]);
+    expect(r.threshold).toBe(1);
+    expect((r.definition.anomalyDetection as any).outageHandling.localOutagePolicy).toEqual({ affectedLocations: 1, consecutiveRuns: 3 });
+    expect(() => withLocations(def, [], ["A", "B"])).toThrow(/at least one/);
   });
 });

@@ -2,7 +2,7 @@ import { useState } from "preact/hooks";
 import type { Dynatrace } from "../api/dynatrace";
 import { planCopy } from "../api/copyplan";
 import { attempt, type Outcome } from "../api/outcomes";
-import { alertingOn, parseTags, portable, tagText, withAlerting, withTags } from "../api/synthetic";
+import { alertingOn, parseTags, portable, tagText, withAlerting, withLocations, withTags } from "../api/synthetic";
 import type { SyntheticMonitor } from "../api/types";
 import { useCurrent } from "../store/state";
 import { CopyToEnvironments } from "../ui/CopyDialog";
@@ -35,6 +35,7 @@ export function Synthetic() {
   const [busy, run] = useBusy();
   const [viewing, setViewing] = useState<{ name: string; data: unknown } | null>(null);
   const [tagging, setTagging] = useState<Row[] | null>(null);
+  const [locating, setLocating] = useState<Row[] | null>(null);
   const [alerting, setAlerting] = useState<Row[] | null>(null);
   const [copying, setCopying] = useState<Row[] | null>(null);
 
@@ -98,6 +99,7 @@ export function Synthetic() {
               <button type="button" disabled={busy} onClick={() => toggle(selected, true, clear)}>Enable</button>
               <button type="button" class="danger-outline" disabled={busy} onClick={() => toggle(selected, false, clear)}>Disable</button>
               <button type="button" disabled={busy} onClick={() => setTagging(selected)}>Tags…</button>
+              <button type="button" disabled={busy} onClick={() => setLocating(selected)}>Locations…</button>
               <button type="button" disabled={busy} onClick={() => setAlerting(selected)}>Outage alerting…</button>
               <button type="button" disabled={busy} onClick={() => exportRows(selected)}>Export</button>
               <button type="button" disabled={busy} onClick={() => setCopying(selected)}>Copy to environments…</button>
@@ -105,6 +107,7 @@ export function Synthetic() {
         )}
       </Async>
       {viewing && <Dialog wide title={viewing.name} onClose={() => setViewing(null)}><JsonView value={viewing.data} /></Dialog>}
+      {locating && <LocationsDialog monitors={locating} onClose={() => setLocating(null)} />}
       {tagging && <TagsDialog monitors={tagging} onClose={() => setTagging(null)} onDone={state.reload} />}
       {alerting && <AlertingDialog monitors={alerting} onClose={() => setAlerting(null)} />}
       {copying && (
@@ -160,6 +163,79 @@ function TagsDialog(props: { monitors: Row[]; onClose: () => void; onDone: () =>
       <div class="actions">
         <button type="button" onClick={props.onClose}>Cancel</button>
         <button type="button" class="primary" disabled={busy || (!adding.length && !removing.length)} onClick={apply}>Apply</button>
+      </div>
+    </Dialog>
+  );
+}
+
+type LocationChoice = "" | "add" | "remove";
+
+/** Add a new (e.g. private) location to many monitors at once, or take one out of service. */
+function LocationsDialog(props: { monitors: Row[]; onClose: () => void }) {
+  const { client } = useCurrent()!;
+  const [busy, run] = useBusy();
+  const [choice, setChoice] = useState<Record<string, LocationChoice>>({});
+  const data = useAsync(async (signal) => {
+    const [locations, defs] = await Promise.all([
+      client.syntheticLocations(signal),
+      Promise.all(props.monitors.map((m) => client.syntheticMonitor(m.entityId))),
+    ]);
+    const using = (id: string) => defs.filter((d) => Array.isArray(d.locations) && (d.locations as string[]).includes(id)).length;
+    return locations
+      .map((l) => ({ ...l, using: using(l.entityId) }))
+      .sort((a, b) => b.using - a.using || (a.type === "PRIVATE" ? -1 : 1) - (b.type === "PRIVATE" ? -1 : 1) || a.name.localeCompare(b.name));
+  }, [props.monitors]);
+  const ids = (c: LocationChoice) => Object.entries(choice).filter(([, v]) => v === c).map(([k]) => k);
+  const add = ids("add");
+  const remove = ids("remove");
+  const names = new Map((data.data ?? []).map((l) => [l.entityId, l.name]));
+  const label = (list: string[]) => list.map((id) => names.get(id) ?? id).join(", ");
+  const apply = () =>
+    run(async () => {
+      const change = [add.length && `+ ${label(add)}`, remove.length && `− ${label(remove)}`].filter(Boolean).join("; ");
+      if (!(await confirm({
+        title: `Change locations of ${props.monitors.length} monitor(s)?`,
+        body: <p>Monitors left with fewer locations than their "alert if N locations fail" rule get that number lowered to fit. A monitor is never left without a location.</p>,
+        preview: props.monitors.map((m) => ({ name: m.name, change })),
+        action: "Apply",
+      }))) return;
+      const outcomes = await attempt(props.monitors, (m) => m.name, async (m) => {
+        const r = withLocations(await client.syntheticMonitor(m.entityId), add, remove);
+        if (!r.added.length && !r.removed.length) return "no change";
+        await client.updateSyntheticMonitor(m.entityId, r.definition);
+        return [r.added.length && `added ${label(r.added)}`, r.removed.length && `removed ${label(r.removed)}`, r.threshold && `alert threshold lowered to ${r.threshold}`].filter(Boolean).join("; ");
+      }, (r) => String(r));
+      props.onClose();
+      showResults("Monitor locations changed", outcomes);
+    });
+  return (
+    <Dialog title={`Locations of ${props.monitors.length} monitor(s)`} onClose={props.onClose}>
+      <Async state={data}>
+        {(locations) => (
+          <table class="compact">
+            <thead><tr><th>Location</th><th>Type</th><th>Used by</th><th>Change</th></tr></thead>
+            <tbody>
+              {locations.map((l) => (
+                <tr key={l.entityId}>
+                  <td>{l.name}</td>
+                  <td>{humanize(l.type)}{l.status && l.status !== "ENABLED" ? <> <Badge kind="warn">{humanize(l.status)}</Badge></> : null}</td>
+                  <td>{l.using} of {props.monitors.length}</td>
+                  <td>
+                    <select aria-label={`Change for ${l.name}`} value={choice[l.entityId] ?? ""} onChange={(e) => setChoice({ ...choice, [l.entityId]: e.currentTarget.value as LocationChoice })}>
+                      <option value="">keep as is</option>
+                      <option value="add" disabled={l.using === props.monitors.length}>add to all</option>
+                      <option value="remove" disabled={l.using === 0}>remove from all</option>
+                    </select>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </Async>
+      <div class="actions">
+        <button type="button" onClick={props.onClose}>Cancel</button>
+        <button type="button" class="primary" disabled={busy || (!add.length && !remove.length)} onClick={apply}>Apply…</button>
       </div>
     </Dialog>
   );

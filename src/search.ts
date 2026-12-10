@@ -36,6 +36,7 @@ const ACTIONS: SearchEntry[] = [
   { title: "End or extend a maintenance window", where: "Maintenance windows · select windows, then End now or Extend…", path: "/maintenance", keywords: "stop finish prolong longer maintenance" },
   { title: "Put hosts into maintenance", where: "Hosts · select hosts, then Maintenance window…, or Maintenance windows · New window…", path: "/hosts", keywords: "maintenance window create patching suppress alerts selector" },
   { title: "Add or remove tags on synthetic monitors", where: "Synthetic monitors · select, then Tags…", path: "/synthetic", keywords: "bulk tag label monitor" },
+  { title: "Add a location to many synthetic monitors", where: "Synthetic monitors · select, then Locations…", path: "/synthetic", keywords: "private location new location remove location bulk monitor geolocation" },
   { title: "Turn outage alerting on or off for synthetic monitors", where: "Synthetic monitors · select, then Outage alerting…", path: "/synthetic", keywords: "alert problem notification global local outage monitor bulk" },
   { title: "Export, import or copy synthetic monitors", where: "Synthetic monitors · Import JSON…, or select, then Export or Copy to environments…", path: "/synthetic", keywords: "clickpath script backup migrate transfer tenant clone monitor" },
   { title: "Change the owner of dashboards", where: "Dashboards · select dashboards, then Change owner…", path: "/dashboards", keywords: "ownership transfer left company owner dashboard" },

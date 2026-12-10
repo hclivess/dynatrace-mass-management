@@ -66,3 +66,26 @@ export function portable(def: Definition): Definition {
   const { entityId: _id, createdFrom: _from, managementZones: _mz, automaticallyAssignedApps: _apps, requests: _requests, events: _events, ...rest } = def;
   return { ...rest, tags: ((def.tags as MonitorTag[] | undefined) ?? []).filter((t) => !t.source || t.source === "USER") };
 }
+
+/**
+ * Adds and removes locations. A monitor keeps at least one location; a local-outage rule
+ * ("alert if N locations fail") is lowered when fewer than N locations remain, which Dynatrace
+ * would otherwise reject.
+ */
+export function withLocations(def: Definition, add: string[], remove: string[]): { definition: Definition; added: string[]; removed: string[]; threshold?: number } {
+  const before = Array.isArray(def.locations) ? (def.locations as string[]) : [];
+  const after = [...before.filter((l) => !remove.includes(l)), ...add.filter((l) => !before.includes(l))];
+  if (!after.length) throw new Error("This would leave the monitor without a location; it needs at least one.");
+  const added = after.filter((l) => !before.includes(l));
+  const removed = before.filter((l) => !after.includes(l));
+  const anomaly = (def.anomalyDetection ?? {}) as Definition;
+  const outage = (anomaly.outageHandling ?? {}) as Definition;
+  const policy = outage.localOutagePolicy as { affectedLocations?: number } | undefined;
+  let threshold: number | undefined;
+  let next = outage;
+  if (policy?.affectedLocations && policy.affectedLocations > after.length) {
+    threshold = after.length;
+    next = { ...outage, localOutagePolicy: { ...policy, affectedLocations: threshold } };
+  }
+  return { definition: { ...def, locations: after, ...(next !== outage ? { anomalyDetection: { ...anomaly, outageHandling: next } } : {}) }, added, removed, threshold };
+}

@@ -337,6 +337,11 @@ function route(e, method, path, url, body, accept) {
   if (method === "GET" && path === "/api/v2/logs/search") return ok({ results: e.problems.map((p, i) => ({ timestamp: p.startTime, status: "ERROR", content: `${p.rootCauseEntity.name} worker-${i}: request failed after 3 retries (upstream timeout)` })) });
 
   if (method === "GET" && path === "/api/v1/oneagents") return ok({ hosts: e.hosts.map((h, i) => ({ hostInfo: { entityId: h.entityId, displayName: h.displayName, consumedHostUnits: h.properties.monitoringMode === "INFRA_ONLY" ? 0.3 : [1, 2, 4][i % 3], monitoringMode: h.properties.monitoringMode }, active: true, agentVersion: { major: 1, minor: 329, revision: 48 } })) });
+  if (method === "GET" && path === "/api/v1/synthetic/locations") return ok({ locations: [
+    { entityId: "GEOLOCATION-9999453BE4BDB3CD", name: "Frankfurt (AWS)", type: "PUBLIC", status: "ENABLED", cloudPlatform: "AMAZON_EC2" },
+    { entityId: "GEOLOCATION-871416B95457AB88", name: "N. Virginia (Azure)", type: "PUBLIC", status: "ENABLED", cloudPlatform: "AZURE" },
+    { entityId: "SYNTHETIC_LOCATION-00000000000000A1", name: "Datacenter 1 (private)", type: "PRIVATE", status: "ENABLED" },
+  ] });
   if (method === "GET" && path === "/api/v1/synthetic/monitors") return ok({ monitors: e.monitors.map(({ entityId, name, type, enabled }) => ({ entityId, name, type, enabled })) });
   if (method === "POST" && path === "/api/v1/synthetic/monitors") {
     if (!body?.name) return ok({ error: { code: 400, message: "name is required" } }, 400);

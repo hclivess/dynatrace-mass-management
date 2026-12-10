@@ -429,6 +429,12 @@ export class Dynatrace {
     return result.monitors ?? [];
   }
 
+  /** Public and private locations monitors can run from. */
+  async syntheticLocations(signal?: AbortSignal): Promise<SyntheticLocation[]> {
+    const result = await this.http.get<{ locations: SyntheticLocation[] }>("/api/v1/synthetic/locations", {}, signal);
+    return result.locations ?? [];
+  }
+
   /** The full definition: script or requests, locations, frequency, tags, alerting. */
   syntheticMonitor(entityId: string): Promise<Record<string, unknown>> {
     return this.http.get(`/api/v1/synthetic/monitors/${encodeURIComponent(entityId)}`);
@@ -473,3 +479,5 @@ export class Dynatrace {
 function extensionPath(name: string, version?: string): string {
   return `/api/v2/extensions/${encodeURIComponent(name)}${version === undefined ? "" : `/${encodeURIComponent(version)}`}`;
 }
+
+export interface SyntheticLocation { entityId: string; name: string; type: string; status?: string; cloudPlatform?: string }

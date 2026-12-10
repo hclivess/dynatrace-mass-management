@@ -194,6 +194,25 @@ test("adds a tag to synthetic monitors and switches their outage alerting", asyn
   await expect(app.getByRole("dialog", { name: "Outage alerting off" }).getByRole("status")).toHaveText(/All 2 OK/);
 });
 
+test("adds a new private location to every selected synthetic monitor", async ({ app }) => {
+  await withEnvironments(app);
+  await app.goto("/#/synthetic");
+  await app.getByLabel("Select all").check();
+  await app.getByRole("button", { name: "Locations…" }).click();
+  const dialog = app.getByRole("dialog", { name: "Locations of 2 monitor(s)" });
+  await expect(dialog.locator("tr", { hasText: "Frankfurt (AWS)" })).toContainText("2 of 2");
+  await dialog.getByLabel("Change for Datacenter 1 (private)").selectOption("add");
+  await dialog.getByRole("button", { name: "Apply…" }).click();
+  await app.getByRole("dialog", { name: /Change locations of 2 monitor/ }).getByRole("button", { name: "Apply" }).click();
+  const results = app.getByRole("dialog", { name: "Monitor locations changed" });
+  await expect(results.getByRole("status")).toHaveText(/All 2 OK/);
+  await expect(results.getByLabel("API responses")).toContainText("added Datacenter 1 (private)");
+  await results.getByRole("button", { name: "Close" }).last().click();
+  await app.getByLabel("Select all").check();
+  await app.getByRole("button", { name: "Locations…" }).click();
+  await expect(app.getByRole("dialog", { name: "Locations of 2 monitor(s)" }).locator("tr", { hasText: "Datacenter 1" })).toContainText("2 of 2");
+});
+
 test("changes a dashboard's owner and copies dashboards without duplicating them", async ({ app }) => {
   await withEnvironments(app);
   await app.goto("/#/dashboards");
