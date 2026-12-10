@@ -413,6 +413,11 @@ export class Dynatrace {
     return this.http.post("/api/config/v1/dashboards", definition);
   }
 
+  /** Replaces the whole dashboard; the body must carry the same id. */
+  updateDashboard(id: string, definition: Record<string, unknown>): Promise<void> {
+    return this.http.put(`/api/config/v1/dashboards/${encodeURIComponent(id)}`, { ...definition, id });
+  }
+
   deleteDashboard(id: string): Promise<void> {
     return this.http.delete(`/api/config/v1/dashboards/${encodeURIComponent(id)}`);
   }
@@ -422,6 +427,19 @@ export class Dynatrace {
   async syntheticMonitors(signal?: AbortSignal): Promise<T.SyntheticMonitor[]> {
     const result = await this.http.get<{ monitors: T.SyntheticMonitor[] }>("/api/v1/synthetic/monitors", {}, signal);
     return result.monitors ?? [];
+  }
+
+  /** The full definition: script or requests, locations, frequency, tags, alerting. */
+  syntheticMonitor(entityId: string): Promise<Record<string, unknown>> {
+    return this.http.get(`/api/v1/synthetic/monitors/${encodeURIComponent(entityId)}`);
+  }
+
+  updateSyntheticMonitor(entityId: string, definition: Record<string, unknown>): Promise<void> {
+    return this.http.put(`/api/v1/synthetic/monitors/${encodeURIComponent(entityId)}`, definition);
+  }
+
+  createSyntheticMonitor(definition: Record<string, unknown>): Promise<{ entityId: string }> {
+    return this.http.post("/api/v1/synthetic/monitors", definition);
   }
 
   /** Enabling needs the whole monitor back with the flag changed; there is no partial update. */

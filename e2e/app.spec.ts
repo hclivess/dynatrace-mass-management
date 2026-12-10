@@ -120,8 +120,114 @@ test("remembers environments encrypted and asks for the passphrase", async ({ ap
   await expect(fresh.getByRole("combobox", { name: "Environment" })).toHaveValue(ENVIRONMENTS[0]!.id);
 });
 
+test("maintenance windows: states, what they cover, and deleting the expired ones", async ({ app }) => {
+  await withEnvironments(app, [ENVIRONMENTS[1]!]);
+  await app.goto("/#/maintenance");
+  const row = (name: string) => app.locator("tbody tr", { hasText: name });
+  await expect(row("Database upgrade")).toContainText("Active");
+  await expect(row("Black Friday freeze")).toContainText("Upcoming");
+  await expect(row("Storage migration")).toContainText("Expired");
+  // Covers: entity IDs shown by name.
+  await expect(row("Database upgrade")).toContainText("search-staging-02");
+  await row("Database upgrade").getByText("Database upgrade").click();
+  await expect(app.getByRole("dialog", { name: "Database upgrade" })).toContainText("payments-staging-03");
+  await app.getByRole("dialog", { name: "Database upgrade" }).getByRole("button", { name: "Close" }).click();
+
+  await app.getByRole("button", { name: "Delete 2 expired…" }).click();
+  const confirmDialog = app.getByRole("dialog", { name: /Delete 2 maintenance window/ });
+  await expect(confirmDialog.getByLabel("Preview of the change")).toContainText("expired → deleted");
+  await confirmDialog.getByRole("button", { name: "Delete" }).click();
+  await expect(app.getByRole("dialog", { name: "Maintenance windows deleted" }).getByRole("status")).toHaveText(/All 2 OK/);
+  await app.getByRole("dialog", { name: "Maintenance windows deleted" }).getByRole("button", { name: "Close" }).last().click();
+  await expect(app.getByRole("button", { name: /expired…/ })).toHaveCount(0);
+  await expect(row("Storage migration")).toHaveCount(0);
+});
+
+test("ends a running maintenance window now", async ({ app }) => {
+  await withEnvironments(app, [ENVIRONMENTS[2]!]);
+  await app.goto("/#/maintenance");
+  const row = app.locator("tbody tr", { hasText: "Database upgrade" });
+  await row.getByLabel("Select row").check();
+  await app.getByRole("button", { name: "End now" }).click();
+  await app.getByRole("dialog", { name: /End now: 1 window/ }).getByRole("button", { name: "End now" }).click();
+  await expect(app.getByRole("dialog", { name: "End now" }).getByRole("status")).toHaveText(/All 1 OK/);
+  await app.getByRole("dialog", { name: "End now" }).getByRole("button", { name: "Close" }).last().click();
+  await expect(row).toContainText("Expired");
+});
+
+test("puts selected hosts into a new maintenance window", async ({ app }) => {
+  await withEnvironments(app);
+  await app.goto("/#/hosts");
+  await app.getByPlaceholder("Filter…").fill("edge");
+  await app.getByLabel("Select all").check();
+  await app.getByRole("button", { name: "Maintenance window…" }).click();
+  const dialog = app.getByRole("dialog", { name: /Maintenance window for \d+ entit/ });
+  await dialog.getByLabel("Name").fill("Edge patching");
+  await dialog.getByRole("button", { name: "Create…" }).click();
+  const confirmDialog = app.getByRole("dialog", { name: "Create “Edge patching”?" });
+  await expect(confirmDialog.getByLabel("Preview of the change")).toContainText("in maintenance");
+  await confirmDialog.getByRole("button", { name: "Create" }).click();
+  await expect(app.getByRole("dialog", { name: "Maintenance window created" }).getByRole("status")).toHaveText(/All 1 OK/);
+  await app.getByRole("dialog", { name: "Maintenance window created" }).getByRole("button", { name: "Close" }).last().click();
+  await app.goto("/#/maintenance");
+  await expect(app.locator("tbody tr", { hasText: "Edge patching" })).toContainText(/Upcoming|Active/);
+});
+
+test("adds a tag to synthetic monitors and switches their outage alerting", async ({ app }) => {
+  await withEnvironments(app);
+  await app.goto("/#/synthetic");
+  await expect(app.locator("tbody tr")).toHaveCount(2);
+  await app.getByLabel("Select all").check();
+  await app.getByRole("button", { name: "Tags…" }).click();
+  await app.getByLabel(/^Add/).fill("release:42");
+  await app.getByRole("button", { name: "Apply" }).click();
+  await app.getByRole("dialog", { name: /Change tags on 2 monitor/ }).getByRole("button", { name: "Apply" }).click();
+  const results = app.getByRole("dialog", { name: "Monitor tags changed" });
+  await expect(results.getByLabel("API responses")).toContainText("added release:42");
+  await results.getByRole("button", { name: "Close" }).last().click();
+  await expect(app.locator("tbody tr", { hasText: "API health" })).toContainText("release:42");
+
+  await app.getByLabel("Select all").check();
+  await app.getByRole("button", { name: "Outage alerting…" }).click();
+  await app.getByRole("button", { name: "Turn off" }).click();
+  await app.getByRole("dialog", { name: /Turn outage alerting off/ }).getByRole("button", { name: "Turn off" }).click();
+  await expect(app.getByRole("dialog", { name: "Outage alerting off" }).getByRole("status")).toHaveText(/All 2 OK/);
+});
+
+test("changes a dashboard's owner and copies dashboards without duplicating them", async ({ app }) => {
+  await withEnvironments(app);
+  await app.goto("/#/dashboards");
+  const row = app.locator("tbody tr", { hasText: "Host health" });
+  await expect(row).toContainText("former.colleague@example.com");
+  await row.getByLabel("Select row").check();
+  await app.getByRole("button", { name: "Change owner…" }).click();
+  await app.getByLabel(/New owner/).fill("team.sre@example.com");
+  await app.getByRole("dialog", { name: /Change owner of 1/ }).getByRole("button", { name: "Change owner…" }).click();
+  await app.getByRole("dialog", { name: /Give 1 dashboard/ }).getByRole("button", { name: "Change owner" }).click();
+  await expect(app.getByRole("dialog", { name: "Dashboard owner changed" }).getByRole("status")).toHaveText(/All 1 OK/);
+  await app.getByRole("dialog", { name: "Dashboard owner changed" }).getByRole("button", { name: "Close" }).last().click();
+  await expect(row).toContainText("team.sre@example.com");
+
+  await app.getByLabel("Select all").check();
+  await app.getByRole("button", { name: "Copy to environments…" }).click();
+  await app.getByRole("dialog").getByLabel("Development").check();
+  await app.getByRole("dialog").getByRole("button", { name: "Copy", exact: true }).click();
+  await app.getByRole("dialog", { name: /Copy 2 dashboard\(s\) to 1/ }).getByRole("button", { name: "Copy", exact: true }).click();
+  const results = app.getByRole("dialog", { name: "Copied from Production" });
+  await expect(results.getByLabel("API responses")).toContainText("Development · Host health");
+  await expect(results.getByLabel("API responses")).toContainText("exists, skipped");
+});
+
+test("flags API tokens that expire soon", async ({ app }) => {
+  await withEnvironments(app);
+  await app.goto("/#/tokens");
+  await expect(app.locator("tbody tr", { hasText: "ci-pipeline" })).toContainText(/\(\d d\)/);
+  await app.getByLabel("Expired or expiring within 30 days").check();
+  await expect(app.locator("tbody tr")).toHaveCount(1);
+});
+
 const PAGES: [string, string][] = [
-  ["/hosts", "Hosts"], ["/activegates", "ActiveGates"], ["/network-zones", "Network zones"], ["/synthetic", "Synthetic monitors"],
+  ["/hosts", "Hosts"], ["/activegates", "ActiveGates"], ["/network-zones", "Network zones"], ["/synthetic", "Synthetic monitors"], ["/maintenance", "Maintenance windows"],
   ["/problems", "Problems"], ["/events", "Events"], ["/metrics", "Metric explorer"], ["/logs", "Log search"], ["/dql", "DQL queries"], ["/slos", "SLOs"],
   ["/releases", "Releases"], ["/settings", "Auto-tag rules"], ["/entities", "Entities & tags"], ["/dashboards", "Dashboards (classic)"],
   ["/request-naming", "Request naming"], ["/extensions", "Extensions"], ["/vulnerabilities", "Vulnerabilities"], ["/tokens", "API tokens"], ["/audit", "Audit log"],
@@ -329,8 +435,8 @@ test("search finds an action and opens the page where it is done", async ({ app 
   await app.keyboard.press("Escape");
   await app.getByRole("button", { name: "Search (Ctrl+K)" }).click();
   await app.getByLabel("Search pages and actions").fill("maintenance");
-  await app.getByRole("listbox", { name: "Results" }).getByRole("option", { name: /Maintenance windows/ }).click();
-  await expect(app).toHaveURL(/#\/settings\?schema=builtin%3Aalerting\.maintenance-window$/);
+  await app.getByRole("listbox", { name: "Results" }).getByRole("option", { name: /Delete expired maintenance windows/ }).click();
+  await expect(app).toHaveURL(/#\/maintenance$/);
 });
 
 test("saves an own DQL query, keeps it after a reload, finds it in search and deletes it", async ({ app }) => {

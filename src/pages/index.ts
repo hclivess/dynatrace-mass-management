@@ -5,7 +5,9 @@ import { Workflows } from "./Workflows";
 import { Entities } from "./Entities";
 import { Events } from "./Events";
 import { Hosts } from "./Hosts";
-import { ActiveGates, Extensions, NetworkZones, Synthetic } from "./Infrastructure";
+import { ActiveGates, Extensions, NetworkZones } from "./Infrastructure";
+import { Synthetic } from "./Synthetic";
+import { Maintenance } from "./Maintenance";
 import { Metrics } from "./Metrics";
 import { Audit, Logs, Releases, Tokens } from "./Operations";
 import { Api } from "./Api";
@@ -32,6 +34,7 @@ export const PAGES: PageDef[] = [
   { path: "/activegates", icon: "activegates", label: "ActiveGates", group: "Infrastructure", component: ActiveGates, scopes: ["activeGates.read"] },
   { path: "/network-zones", icon: "network", label: "Network zones", group: "Infrastructure", component: NetworkZones, scopes: ["networkZones.read"] },
   { path: "/synthetic", icon: "synthetic", label: "Synthetic monitors", group: "Infrastructure", component: Synthetic, scopes: ["ReadSyntheticData", "ExternalSyntheticIntegration"] },
+  { path: "/maintenance", icon: "maintenance", label: "Maintenance windows", group: "Observe", component: Maintenance, scopes: ["settings.read"] },
   { path: "/problems", icon: "problems", label: "Problems", group: "Observe", component: Problems, scopes: ["problems.read"] },
   { path: "/events", icon: "events", label: "Events", group: "Observe", component: Events, scopes: ["events.read"] },
   { path: "/metrics", icon: "metrics", label: "Metric explorer", group: "Observe", component: Metrics, scopes: ["metrics.read"] },

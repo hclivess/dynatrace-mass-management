@@ -6,6 +6,7 @@ const PATHS: Record<string, string> = {
   activegates: "M12 3l8 4v5c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V7zM9 12l2 2 4-4",
   network: "M12 3a9 9 0 100 18 9 9 0 000-18zM3 12h18M12 3c2.5 2.5 3.8 5.5 3.8 9s-1.3 6.5-3.8 9M12 3C9.5 5.5 8.2 8.5 8.2 12s1.3 6.5 3.8 9",
   synthetic: "M3 12h4l2-6 4 12 2-6h6",
+  maintenance: "M14.7 6.3a4 4 0 00-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 005.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z",
   problems: "M12 4l9 16H3zM12 10v4M12 17h.01",
   events: "M13 3L5 14h6l-1 7 8-11h-6z",
   metrics: "M4 20V10M10 20V4M16 20v-7M22 20H2",

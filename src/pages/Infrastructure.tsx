@@ -1,5 +1,5 @@
 import { useState } from "preact/hooks";
-import type { ActiveGate, Extension, NetworkZone, SyntheticMonitor } from "../api/types";
+import type { ActiveGate, Extension, NetworkZone } from "../api/types";
 import { useCurrent } from "../store/state";
 import { attempt, failure } from "../api/outcomes";
 import { confirm, Dialog, download, JsonView, notify, pickFile, showResults, useBusy } from "../ui/feedback";
@@ -164,41 +164,4 @@ export function Extensions() {
 /** custom:com.example.x 1.2.0 → custom_com.example.x-1.2.0.zip (no colon: Windows rejects it in file names). */
 export function extensionFileName(name: string, version: string): string {
   return `${name.replace(/[^\w.-]/g, "_")}-${version.replace(/[^\w.-]/g, "_")}.zip`;
-}
-
-export function Synthetic() {
-  const { client } = useCurrent()!;
-  const state = useAsync((signal) => client.syntheticMonitors(signal), [client]);
-  const [busy, run] = useBusy();
-  const toggle = (rows: SyntheticMonitor[], enabled: boolean, done: () => void) =>
-    run(async () => {
-      const targets = rows.filter((m) => m.enabled !== enabled);
-      if (!targets.length) return;
-      if (!(await confirm({
-        title: `${enabled ? "Enable" : "Disable"} ${targets.length} monitor(s)?`,
-        body: <p>{enabled ? "They start executing again." : "They stop executing until enabled again."}</p>,
-        preview: targets.map((m) => ({ name: m.name, change: enabled ? "disabled → enabled" : "enabled → disabled" })),
-        action: enabled ? "Enable" : "Disable",
-        danger: !enabled,
-      }))) return;
-      showResults(`Monitors ${enabled ? "enabled" : "disabled"}`, await attempt(targets, (m) => m.name, (m) => client.setSyntheticEnabled(m.entityId, enabled)));
-      done();
-      state.reload();
-    });
-  return (
-    <>
-      <PageHead title="Synthetic monitors" reload={state.reload} loading={state.loading} />
-      <Async state={state} what="Loading monitors">
-        {(rows) => (
-          <Table name="synthetic" rows={rows} rowKey={(m) => m.entityId} selectable empty="No synthetic monitors."
-            columns={[
-              { key: "name", label: "Monitor", value: (m) => m.name },
-              { key: "type", label: "Type", value: (m) => m.type, render: (m) => humanize(m.type) },
-              { key: "enabled", label: "State", value: (m) => (m.enabled ? "enabled" : "disabled"), render: (m) => <Badge kind={m.enabled ? "ok" : "bad"}>{m.enabled ? "enabled" : "disabled"}</Badge> },
-            ]}
-            bulk={(selected, clear) => (<><button type="button" disabled={busy} onClick={() => toggle(selected, true, clear)}>Enable</button><button type="button" class="danger-outline" disabled={busy} onClick={() => toggle(selected, false, clear)}>Disable</button></>)} />
-        )}
-      </Async>
-    </>
-  );
 }

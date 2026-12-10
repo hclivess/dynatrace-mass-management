@@ -39,7 +39,11 @@ function makeEnvironment(name, hostCount, seed) {
     setting("builtin:tags.auto-tagging", "Owner from host group", { name: "Owner from host group", rules: [{ enabled: true, type: "ME", valueFormat: "{HostGroup:Name}", valueNormalization: "Leave text as-is", attributeRule: { entityType: "HOST", conditions: [] } }] }),
     setting("builtin:tags.auto-tagging", "Environment", { name: "Environment", rules: [{ enabled: true, type: "SELECTOR", entitySelector: 'type("HOST")', valueFormat: name, valueNormalization: "Leave text as-is" }] }),
     setting("builtin:tags.auto-tagging", "Kubernetes namespace", { name: "Kubernetes namespace", rules: [] }),
-    setting("builtin:alerting.maintenance-window", "Patch Tuesday", { enabled: true, generalProperties: { name: "Patch Tuesday", maintenanceType: "PLANNED", suppression: "DETECT_PROBLEMS_DONT_ALERT", disableSyntheticMonitorExecution: false }, schedule: { scheduleType: "MONTHLY" }, filters: [] }),
+    setting("builtin:alerting.maintenance-window", "Patch Tuesday", { enabled: true, generalProperties: { name: "Patch Tuesday", maintenanceType: "PLANNED", suppression: "DETECT_PROBLEMS_DONT_ALERT", disableSyntheticMonitorExecution: false }, schedule: { scheduleType: "MONTHLY", monthlyRecurrence: { dayOfMonth: 14, timeWindow: { startTime: "22:00:00", endTime: "23:30:00", timeZone: "UTC" }, recurrenceRange: { scheduleStartDate: "2026-01-01", scheduleEndDate: "2027-12-31" } } }, filters: [{ entityType: "HOST", entityTags: [`team:${groups[0]}`], managementZones: [] }] }),
+    maintenance("Database upgrade", now - 2 * HOUR, now + 3 * HOUR, [hosts[1].entityId, hosts[2].entityId]),
+    maintenance("Storage migration", now - 20 * 24 * HOUR, now - 19 * 24 * HOUR, [hosts[3].entityId]),
+    maintenance("Datacenter move", now - 40 * 24 * HOUR, now - 39 * 24 * HOUR, []),
+    maintenance("Black Friday freeze", now + 5 * 24 * HOUR, now + 6 * 24 * HOUR, []),
     setting("builtin:os-services-monitoring", "Print spooler", { name: "Print spooler", enabled: true, system: "WINDOWS" }, hosts[0].entityId),
     setting("builtin:management-zones", "checkout", { name: "checkout", rules: [] }),
     ...hosts.slice(0, Math.ceil(hostCount / 6)).map((h) => setting("builtin:host.monitoring", "Monitoring disabled", { enabled: false }, h.entityId)),
@@ -80,8 +84,27 @@ function makeEnvironment(name, hostCount, seed) {
       firstSeenTimestamp: now - (i + 2) * 24 * HOUR,
       riskAssessment: { riskLevel: ["CRITICAL", "HIGH", "MEDIUM", "LOW"][i % 4], riskScore: [9.8, 7.5, 5.3, 3.1][i % 4] },
     })),
-    tokens: [{ id: `dt0c01.MOCK${seed}`, name: "dmm", enabled: true, owner: "ops@example.com", scopes: ["entities.read", "settings.read", "settings.write", "problems.read", "metrics.read"], creationDate: new Date(now - 30 * 24 * HOUR).toISOString(), lastUsedDate: new Date(now).toISOString() }],
+    monitors: [
+      { entityId: `SYNTHETIC_TEST-${seed}001`, name: "Checkout journey", type: "BROWSER", enabled: true, frequencyMin: 15, locations: ["GEOLOCATION-9999453BE4BDB3CD"], tags: [{ context: "CONTEXTLESS", key: "team", value: "checkout", source: "USER" }], anomalyDetection: { outageHandling: { globalOutage: true, localOutage: false, retryOnError: true }, loadingTimeThresholds: { enabled: false } }, script: { type: "clickpath", version: "1.0", events: [{ type: "navigate", url: "https://shop.example.com" }] }, events: [{ entityId: `SYNTHETIC_TEST_STEP-${seed}1`, name: "Loading of shop" }] },
+      { entityId: `HTTP_CHECK-${seed}002`, name: "API health", type: "HTTP", enabled: name !== "staging", frequencyMin: 5, locations: ["GEOLOCATION-9999453BE4BDB3CD"], tags: [], anomalyDetection: { outageHandling: { globalOutage: true, localOutage: true } }, script: { version: "1.0", requests: [{ url: "https://api.example.com/health", method: "GET" }] }, requests: [{ entityId: `HTTP_CHECK_STEP-${seed}2`, name: "health" }] },
+    ],
+    dashboards: [
+      { id: `d-${seed}-1`, dashboardMetadata: { name: "Shop overview", owner: "ops@example.com", shared: true }, tiles: [] },
+      { id: `d-${seed}-2`, dashboardMetadata: { name: "Host health", owner: "former.colleague@example.com", shared: false }, tiles: [] },
+    ],
+    tokens: [{ id: `dt0c01.MOCKEXP${seed}`, name: "ci-pipeline", enabled: true, owner: "ops@example.com", scopes: ["metrics.ingest"], creationDate: new Date(now - 80 * 24 * HOUR).toISOString(), lastUsedDate: new Date(now - 2 * HOUR).toISOString(), expirationDate: new Date(now + 9 * 24 * HOUR).toISOString() }, { id: `dt0c01.MOCK${seed}`, name: "dmm", enabled: true, owner: "ops@example.com", scopes: ["entities.read", "settings.read", "settings.write", "problems.read", "metrics.read"], creationDate: new Date(now - 30 * 24 * HOUR).toISOString(), lastUsedDate: new Date(now).toISOString() }],
   };
+}
+
+/** A one-off maintenance window, written in UTC wall-clock time like the schema stores it. */
+function maintenance(name, from, to, entityIds) {
+  const wall = (ms) => new Date(ms).toISOString().slice(0, 19);
+  return setting("builtin:alerting.maintenance-window", name, {
+    enabled: true,
+    generalProperties: { name, description: "", maintenanceType: "PLANNED", suppression: "DONT_DETECT_PROBLEMS", disableSyntheticMonitorExecution: false },
+    schedule: { scheduleType: "ONCE", onceRecurrence: { startTime: wall(from), endTime: wall(to), timeZone: "UTC" } },
+    filters: entityIds.map((entityId) => ({ entityId, entityTags: [], managementZones: [] })),
+  });
 }
 
 function setting(schemaId, summary, value, scope = "environment") {
@@ -156,7 +179,7 @@ function route(e, method, path, url, body, accept) {
     // A token with "PERSONAL" in it behaves like a personal access token: API v2 scopes only.
     const personal = String(body?.token ?? "").includes("PERSONAL");
     const scopes = personal ? PERSONAL_SCOPES : [...PERSONAL_SCOPES, ...CLASSIC_ONLY_SCOPES];
-    return ok({ ...e.tokens[0], personalAccessToken: personal, scopes, expirationDate: new Date(now + 60 * 24 * HOUR).toISOString() });
+    return ok({ ...e.tokens.find((t) => t.name === "dmm") ?? e.tokens[0], personalAccessToken: personal, scopes, expirationDate: new Date(now + 60 * 24 * HOUR).toISOString() });
   }
   if (method === "GET" && path === "/api/v2/apiTokens") return ok(page(e.tokens, "apiTokens", url));
 
@@ -165,6 +188,10 @@ function route(e, method, path, url, body, accept) {
     const ids = selectorIds(selector);
     let items = selector.includes("HOST") || ids.length ? e.hosts : [];
     if (ids.length) items = items.filter((h) => ids.includes(h.entityId));
+    if (/SYNTHETIC_TEST|HTTP_CHECK/.test(selector)) {
+      const kind = selector.includes("HTTP_CHECK") ? "HTTP_CHECK" : "SYNTHETIC_TEST";
+      items = e.monitors.filter((m) => m.entityId.startsWith(kind)).map((m) => ({ entityId: m.entityId, displayName: m.name, type: kind, tags: (m.tags ?? []).map((t) => ({ ...t, stringRepresentation: t.value ? `${t.key}:${t.value}` : t.key })) }));
+    }
     if (selector.includes("SERVICE")) items = e.hosts.slice(0, 6).map((h, i) => ({ ...h, entityId: `SERVICE-${h.entityId.slice(5)}`, displayName: ["CheckoutService", "SearchService", "PaymentGateway", "CatalogApi", "EdgeProxy", "CartService"][i], type: "SERVICE" }));
     return ok(page(items, "entities", url, 50));
   }
@@ -219,6 +246,12 @@ function route(e, method, path, url, body, accept) {
     if (method === "DELETE") {
       e.settings = e.settings.filter((s) => s.objectId !== id);
       return ok(undefined, 204);
+    }
+    const found = e.settings.find((s) => s.objectId === id);
+    if (method === "PUT" && found) {
+      found.value = body.value;
+      found.summary = body.value?.generalProperties?.name ?? body.value?.name ?? found.summary;
+      return ok({ code: 200, objectId: id });
     }
   }
 
@@ -304,8 +337,34 @@ function route(e, method, path, url, body, accept) {
   if (method === "GET" && path === "/api/v2/logs/search") return ok({ results: e.problems.map((p, i) => ({ timestamp: p.startTime, status: "ERROR", content: `${p.rootCauseEntity.name} worker-${i}: request failed after 3 retries (upstream timeout)` })) });
 
   if (method === "GET" && path === "/api/v1/oneagents") return ok({ hosts: e.hosts.map((h, i) => ({ hostInfo: { entityId: h.entityId, displayName: h.displayName, consumedHostUnits: h.properties.monitoringMode === "INFRA_ONLY" ? 0.3 : [1, 2, 4][i % 3], monitoringMode: h.properties.monitoringMode }, active: true, agentVersion: { major: 1, minor: 329, revision: 48 } })) });
-  if (method === "GET" && path === "/api/v1/synthetic/monitors") return ok({ monitors: [{ entityId: "SYNTHETIC_TEST-0001", name: "Checkout journey", type: "BROWSER", enabled: true }, { entityId: "HTTP_CHECK-0002", name: "API health", type: "HTTP", enabled: e.name !== "staging" }] });
-  if (method === "GET" && path === "/api/config/v1/dashboards") return ok({ dashboards: [{ id: "d-1", name: "Shop overview", owner: "ops@example.com" }, { id: "d-2", name: "Host health", owner: "ops@example.com" }] });
+  if (method === "GET" && path === "/api/v1/synthetic/monitors") return ok({ monitors: e.monitors.map(({ entityId, name, type, enabled }) => ({ entityId, name, type, enabled })) });
+  if (method === "POST" && path === "/api/v1/synthetic/monitors") {
+    if (!body?.name) return ok({ error: { code: 400, message: "name is required" } }, 400);
+    const entityId = `${body.type === "HTTP" ? "HTTP_CHECK" : "SYNTHETIC_TEST"}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
+    e.monitors.push({ ...body, entityId });
+    return ok({ entityId, name: body.name });
+  }
+  if (path.startsWith("/api/v1/synthetic/monitors/")) {
+    const id = decodeURIComponent(path.split("/").pop());
+    const m = e.monitors.find((x) => x.entityId === id);
+    if (!m) return ok({ error: { code: 404, message: `Monitor ${id} not found` } }, 404);
+    if (method === "GET") return ok(m);
+    if (method === "PUT") { Object.assign(m, body, { entityId: id }); return ok(undefined, 204); }
+  }
+  if (method === "GET" && path === "/api/config/v1/dashboards") return ok({ dashboards: e.dashboards.map((d) => ({ id: d.id, name: d.dashboardMetadata.name, owner: d.dashboardMetadata.owner })) });
+  if (method === "POST" && path === "/api/config/v1/dashboards") {
+    const id = `d-${crypto.randomUUID().slice(0, 8)}`;
+    e.dashboards.push({ ...body, id });
+    return ok({ id, name: body?.dashboardMetadata?.name }, 201);
+  }
+  if (path.startsWith("/api/config/v1/dashboards/")) {
+    const id = decodeURIComponent(path.split("/").pop());
+    const d = e.dashboards.find((x) => x.id === id);
+    if (!d) return ok({ error: { code: 404, message: `Dashboard ${id} not found` } }, 404);
+    if (method === "GET") return ok(d);
+    if (method === "PUT") { Object.assign(d, body, { id }); return ok(undefined, 204); }
+    if (method === "DELETE") { e.dashboards.splice(e.dashboards.indexOf(d), 1); return ok(undefined, 204); }
+  }
   if (method === "GET" && path === "/api/config/v1/service/requestNaming") return ok({ values: [{ id: "rn-1", name: "Checkout: {Request:Name}" }] });
 
   return ok({ error: { code: 404, message: `The mock does not implement ${method} ${path}` } }, 404);

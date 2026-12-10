@@ -22,7 +22,10 @@ Try it without a Dynatrace account:
    - enable or disable OneAgent monitoring, or switch monitoring mode, on hundreds of hosts in one batch;
    - pick hosts from a pasted list or a CSV file (names, short names, FQDNs, IP addresses or entity IDs; in a table, DMM finds the column that holds the hosts and skips the header row);
    - add or remove tags on any entity selector;
-   - close problems, mute vulnerabilities, enable or disable synthetic monitors, revoke API tokens.
+   - put selected hosts into a maintenance window; end, extend, enable, disable or delete maintenance windows, and clear out the expired ones;
+   - enable or disable synthetic monitors, add or remove their tags, turn their outage alerting on or off;
+   - give dashboards a new owner;
+   - close problems, mute vulnerabilities, revoke API tokens.
 3. **Copy configuration between environments.** Pick any Settings 2.0 schema (auto-tags, maintenance windows, management zones, alerting profiles, notifications, metric events, …), select objects, choose target environments. Each target validates first, existing names are skipped, and failures are reported per object.
 4. **Export everything.** Every table exports to CSV or JSON; settings, dashboards and request naming rules export and import as JSON; Extensions 2.0 zips download exactly as uploaded (signature included) and upload after Dynatrace validates them.
 5. **See before, check after.** Every change shows a preview of what it will touch and asks first. Afterwards a result window lists what the API answered for each object, with the raw responses to read or download.
@@ -141,6 +144,16 @@ The hosted site's "Try it live" uses a read-only Playground token stored as the 
 `npm run mock` starts the mock on <http://localhost:8787/e/production> (also `staging`, `development`; token `dt0c01.MOCK…`). Its `/platform/…` paths refuse cross-site browser requests like the real platform domain and take `dt0s16.MOCK…` as Bearer. All its data is invented.
 
 Every push runs the tests on Linux, Windows and macOS and the end-to-end self-test. A push to `main` then deploys GitHub Pages; a tag `v*` attaches the zipped site with its `.sha256` to the GitHub release. The version lives only in `package.json`.
+
+## Changes in 2.6.0
+
+Requests from the Dynatrace Community forum.
+
+- **Maintenance windows page** (Observe → Maintenance windows): every window with its state (active, upcoming, expired, disabled), its schedule in words, and the hosts and entities it covers, by name. Click one to see every entity its filters match. Enable, disable, end now, extend by hours, export, delete, or delete all expired windows at once.
+- **Hosts into maintenance**: select hosts, then *Maintenance window…*: a one-off window starting when you say, for as many hours as you say, in your time zone, optionally pausing synthetic monitors. *New window…* on the Maintenance page does the same for any entity selector.
+- **Synthetic monitors**: add or remove tags and turn outage alerting on or off in bulk; export full definitions, import them, and copy monitors to other environments (skip or replace those with the same name). Only manual tags are touched.
+- **Dashboards**: change the owner of selected dashboards; copy them to other environments; on import, update dashboards with the same name instead of creating duplicates, so their ID, links and sharing stay.
+- **API tokens**: tokens that expired or expire within 30 days are flagged, with a filter to show only those.
 
 ## Changes in 2.5.0
 

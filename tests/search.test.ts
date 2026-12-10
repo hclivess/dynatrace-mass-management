@@ -35,7 +35,8 @@ describe("search", () => {
 
   it("opens the pasted-list dialog, a settings type and a DQL query with their parameters", () => {
     expect(search("paste", entries)[0]).toMatchObject({ path: "/hosts", params: { paste: "1" } });
-    expect(search("maintenance windows", entries)[0]).toMatchObject({ path: "/settings", params: { schema: "builtin:alerting.maintenance-window" } });
+    expect(search("maintenance windows", entries)[0]).toMatchObject({ path: "/maintenance" });
+    expect(search("auto-tag rules", entries)[0]).toMatchObject({ path: "/settings" });
     const query = DQL_PRESETS[0]!;
     expect(search(query.title, entries)[0]).toMatchObject({ path: "/dql", params: { preset: query.id } });
   });

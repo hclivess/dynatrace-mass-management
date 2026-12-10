@@ -91,17 +91,25 @@ export function Tokens() {
     { key: "enabled", label: "State", value: (t) => (t.enabled ? "enabled" : "disabled"), render: (t) => <Badge kind={t.enabled ? "ok" : "bad"}>{t.enabled ? "enabled" : "disabled"}</Badge> },
     { key: "scopes", label: "Scopes", align: "right", value: (t) => t.scopes?.length ?? 0 },
     { key: "used", label: "Last used", value: (t) => t.lastUsedDate ?? "", render: (t) => (t.lastUsedDate ? new Date(t.lastUsedDate).toLocaleDateString() : "never") },
-    { key: "expires", label: "Expires", value: (t) => t.expirationDate ?? "", render: (t) => (t.expirationDate ? new Date(t.expirationDate).toLocaleDateString() : "never") },
+    { key: "expires", label: "Expires", value: (t) => t.expirationDate ?? "", render: (t) => {
+      const days = daysLeft(t.expirationDate);
+      if (days === null) return "never";
+      const date = new Date(t.expirationDate!).toLocaleDateString();
+      if (days < 0) return <Badge kind="bad">expired {date}</Badge>;
+      return days <= 30 ? <Badge kind="warn">{date} ({days} d)</Badge> : date;
+    } },
   ];
+  const [expiring, setExpiring] = useState(false);
   return (
     <>
       <PageHead title="API tokens" reload={state.reload} loading={state.loading}>
+        <label class="row"><input type="checkbox" checked={expiring} onChange={() => setExpiring(!expiring)} /> Expired or expiring within 30 days</label>
         <button type="button" class="primary" onClick={() => setCreating(true)}>New token…</button>
       </PageHead>
       <p class="intro">Classic access tokens. Dynatrace is replacing them with platform tokens, which are managed in Account Management rather than per environment.</p>
       <Async state={state} what="Loading tokens">
         {(rows) => (
-          <Table name="api-tokens" rows={rows} columns={columns} rowKey={(t) => t.id} selectable
+          <Table name="api-tokens" rows={expiring ? rows.filter((t) => { const d = daysLeft(t.expirationDate); return d !== null && d <= 30; }) : rows} columns={columns} rowKey={(t) => t.id} selectable
             bulk={(selected, clear) => (<>
               <button type="button" disabled={busy} onClick={() => run(async () => {
                 const targets = selected.filter((t) => t.enabled);
@@ -165,4 +173,11 @@ function CreateToken(props: { onClose: () => void; onCreated: () => void }) {
       </div>
     </Dialog>
   );
+}
+
+/** Whole days until `iso`; negative once past, null for tokens that never expire. */
+export function daysLeft(iso?: string | null, now = Date.now()): number | null {
+  if (!iso) return null;
+  const at = Date.parse(iso);
+  return Number.isNaN(at) ? null : Math.floor((at - now) / 86_400_000);
 }

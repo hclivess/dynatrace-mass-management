@@ -9,6 +9,7 @@ import { failure, settingsOutcomes, settingsResults, type Outcome } from "../api
 import { navigate, useAsync, useRoute } from "../ui/hooks";
 import { Ago, Async, Badge, humanize, PageHead } from "../ui/Page";
 import { Table, type Column } from "../ui/Table";
+import { NewWindowDialog } from "./Maintenance";
 
 interface HostRow {
   host: Entity;
@@ -30,6 +31,7 @@ export function Hosts() {
   const [busy, run] = useBusy();
   const { params } = useRoute();
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [maintaining, setMaintaining] = useState<Entity[] | null>(null);
   const pasting = params.get("paste") === "1";
   const state = useAsync(
     async (signal) => {
@@ -156,10 +158,12 @@ export function Hosts() {
                     <option value="INFRA_ONLY">Infrastructure</option>
                     <option value="DISCOVERY">Discovery</option>
                   </select>
+                  <button type="button" disabled={busy} onClick={() => setMaintaining(selected.map((r) => r.host))}>Maintenance window…</button>
                   <span class="muted">Tip: filter by host group, then select all.</span>
                 </>
               )}
             />
+            {maintaining && <NewWindowDialog entities={maintaining} onClose={() => setMaintaining(null)} />}
             {pasting && (
               <PasteDialog
                 rows={rows}
