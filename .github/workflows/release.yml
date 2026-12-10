@@ -99,13 +99,20 @@ jobs:
           cp README.md LICENSE "release/$NAME/"
           (cd release && zip -qr "$NAME.zip" "$NAME" && sha256sum "$NAME.zip" > "$NAME.zip.sha256")
           test -s "release/$NAME.zip" && test -s "release/$NAME.zip.sha256"
+          # The whole app is dist/index.html: offer it alone too, so running it is download + double-click.
+          cp dist/index.html "release/dmm-${TAG#v}.html"
+          (cd release && sha256sum "dmm-${TAG#v}.html" > "dmm-${TAG#v}.html.sha256")
       - name: Attach to the release (created here if it does not exist yet)
         run: |
-          awk '/^## Changes in /{f=1;next} /^## /{f=0} f' README.md > release/notes.md
+          {
+            echo "**Run it:** open <https://hclivess.github.io/dynatrace-mass-management/>, or download \`dmm-${TAG#v}.html\` below and double-click it. Nothing to install."
+            echo
+            awk '/^## Changes in /{n++} n==1 && !/^## /' README.md
+          } > release/notes.md
           gh release create "$TAG" --title "$TAG" --notes-file release/notes.md --verify-tag || true
-          gh release upload "$TAG" release/*.zip release/*.zip.sha256 --clobber
+          gh release upload "$TAG" release/*.zip release/*.zip.sha256 release/*.html release/*.html.sha256 --clobber
           gh release view "$TAG" --json assets --jq '.assets[].name' | tee release/assets.txt
-          grep -q '\.zip$' release/assets.txt && grep -q '\.zip\.sha256$' release/assets.txt
+          grep -q '\.zip$' release/assets.txt && grep -q '\.zip\.sha256$' release/assets.txt && grep -q '\.html$' release/assets.txt
 
   pages:
     name: Deploy GitHub Pages

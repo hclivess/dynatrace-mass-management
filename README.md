@@ -39,6 +39,7 @@ All requests go **directly from your browser to Dynatrace**. There is no DMM ser
 ## Open it
 
 - **Hosted:** <https://hclivess.github.io/dynatrace-mass-management/>
+- **One file, offline:** download `dmm-<version>.html` from the [latest release](https://github.com/hclivess/dynatrace-mass-management/releases/latest) and double-click it. That file is the whole app.
 - **Offline / self-hosted:** download `dynatrace-mass-management-<version>-web.zip` from the [latest release](https://github.com/hclivess/dynatrace-mass-management/releases/latest), unzip, and **double-click `index.html`**. The whole app is that one file (about 190 KB): copy it anywhere, mail it, put it on a share or a web server. The release zip has no demo token in it; bring your own token, or use the sample data.
 - **From source:** `npm ci && npm run dev`
 
