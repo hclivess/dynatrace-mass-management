@@ -1,4 +1,5 @@
 import { useMemo, useState } from "preact/hooks";
+import { fieldKind, fieldPaths, getAll, getPath, parseField, replaceText, show, updatePath, type FieldKind } from "../api/fieldedit";
 import { SCHEMA_PRESETS } from "../api/schemas";
 import { copyToScope, parseScopes, type ScopeCopyResult, type ScopeKind } from "../api/scopecopy";
 import type { SettingsObject, SettingsWrite } from "../api/types";
@@ -21,6 +22,7 @@ export function Settings() {
   const [viewing, setViewing] = useState<SettingsObject | null>(null);
   const [copying, setCopying] = useState<SettingsObject[] | null>(null);
   const [scoping, setScoping] = useState<SettingsObject[] | null>(null);
+  const [editing, setEditing] = useState<SettingsObject[] | null>(null);
   const [busy, run] = useBusy();
 
   const schemas = useAsync((signal) => client.schemas(signal), [client]);
@@ -90,6 +92,7 @@ export function Settings() {
               <>
                 <strong>{selected.length} selected</strong>
                 <button type="button" class="primary" onClick={() => setCopying(selected)}>Copy to environments…</button>
+                <button type="button" onClick={() => setEditing(selected)}>Edit field…</button>
                 <button type="button" onClick={() => setScoping(selected)}>Copy to scope…</button>
                 <button type="button" onClick={() => exportObjects(selected)}>Export</button>
                 <button type="button" class="danger-outline" disabled={busy} onClick={() => remove(selected, clear)}>Delete</button>
@@ -107,6 +110,7 @@ export function Settings() {
         </Dialog>
       )}
       {scoping && <ScopeDialog objects={scoping} onClose={() => { setScoping(null); objects.reload(); }} />}
+      {editing && <EditFieldDialog objects={editing} onClose={() => setEditing(null)} onDone={objects.reload} />}
       {copying && <CopyDialog objects={copying} onClose={() => setCopying(null)} />}
     </>
   );
@@ -323,4 +327,118 @@ function stripHtml(text?: string): string {
 function objectName(value: unknown, schemaId: string): string {
   const v = (value ?? {}) as { name?: unknown; generalProperties?: { name?: unknown } };
   return String(v.name ?? v.generalProperties?.name ?? `${schemaId} object`);
+}
+
+/**
+ * Sets one field, or replaces text in it, across every selected object of a schema: the same
+ * change on 40 alerting profiles without opening each. Shows old → new per object before writing.
+ */
+function EditFieldDialog(props: { objects: SettingsObject[]; onClose: () => void; onDone: () => void }) {
+  const { client } = useCurrent()!;
+  const paths = useMemo(() => fieldPaths(props.objects.map((o) => o.value)), [props.objects]);
+  const [path, setPathName] = useState(paths[0] ?? "");
+  const [mode, setMode] = useState<"set" | "replace">("set");
+  const [text, setText] = useState("");
+  const [find, setFind] = useState("");
+  const [busy, run] = useBusy();
+
+  const current = props.objects.map((o) => getPath(o.value, path));
+  const kind: FieldKind = fieldKind(props.objects.flatMap((o) => getAll(o.value, path)));
+  const holding = props.objects.filter((o) => getAll(o.value, path).some((v) => v !== undefined)).length;
+
+  let error = "";
+  let next: unknown;
+  if (mode === "set") {
+    try {
+      next = parseField(text, kind);
+    } catch (e) {
+      error = (e as Error).message;
+    }
+  }
+  const plan = props.objects.map((o, i) => {
+    const before = current[i];
+    const entered = mode === "set" ? text !== "" : find !== "";
+    const value = entered && !error ? updatePath(o.value, path, (v) => (mode === "set" ? next : replaceText(v, find, text))) : o.value;
+    const after = getPath(value, path);
+    return { object: o, value, before, after, changes: JSON.stringify(before) !== JSON.stringify(after) };
+  });
+  const changing = plan.filter((p) => p.changes);
+  const name = (o: SettingsObject) => stripHtml(o.summary) || o.objectId;
+
+  const apply = () =>
+    run(async () => {
+      if (!(await confirm({
+        title: `Change ${path} on ${changing.length} object(s)?`,
+        body: <p>Each object is saved on its own; Dynatrace validates it and the results list any it rejects. Export them first if you may want the old values back.</p>,
+        preview: changing.map((p) => ({ name: name(p.object), change: `${show(p.before)} → ${show(p.after)}` })),
+        action: "Save changes",
+      }))) return;
+      showResults(
+        `${path} changed`,
+        await attempt(changing, (p) => name(p.object), (p) => client.updateSetting(p.object.objectId, p.value, p.object.schemaVersion), (_, p) => `${show(p.before)} → ${show(p.after)}`),
+      );
+      props.onDone();
+      props.onClose();
+    });
+
+  return (
+    <Dialog wide title={`Edit a field on ${props.objects.length} object(s)`} onClose={props.onClose}>
+      {paths.length === 0 ? (
+        <p>These objects have no fields that can be edited here.</p>
+      ) : (
+        <>
+          <label class="field">
+            <span>Field</span>
+            <select value={path} onChange={(e) => { setPathName(e.currentTarget.value); setText(""); setFind(""); }}>
+              {paths.map((p) => <option key={p} value={p}>{p}</option>)}
+            </select>
+            <small>Set in {holding} of {props.objects.length} selected · {kind === "json" ? "list or mixed values, written as JSON" : kind}{path.includes("[]") ? " · changes every entry of the list" : ""}</small>
+          </label>
+          {kind === "string" && (
+            <div class="row" style={{ gap: "1rem", margin: "0.4rem 0" }}>
+              <label class="row"><input type="radio" name="mode" checked={mode === "set"} onChange={() => setMode("set")} /> Set to a value</label>
+              <label class="row"><input type="radio" name="mode" checked={mode === "replace"} onChange={() => setMode("replace")} /> Replace text</label>
+            </div>
+          )}
+          {mode === "replace" && kind === "string" ? (
+            <div class="row" style={{ gap: "0.6rem" }}>
+              <label class="field" style={{ flex: 1 }}><span>Find</span><input aria-label="Find" value={find} onInput={(e) => setFind(e.currentTarget.value)} /></label>
+              <label class="field" style={{ flex: 1 }}><span>Replace with</span><input aria-label="Replace with" value={text} onInput={(e) => setText(e.currentTarget.value)} /></label>
+            </div>
+          ) : kind === "boolean" ? (
+            <label class="field"><span>New value</span>
+              <select aria-label="New value" value={text} onChange={(e) => setText(e.currentTarget.value)}>
+                <option value="">Choose…</option>
+                <option value="true">true</option>
+                <option value="false">false</option>
+              </select>
+            </label>
+          ) : kind === "json" ? (
+            <label class="field"><span>New value (JSON)</span><textarea aria-label="New value" rows={3} style={{ fontFamily: "var(--mono)" }} value={text} onInput={(e) => setText(e.currentTarget.value)} placeholder='["value"]' /></label>
+          ) : (
+            <label class="field"><span>New value</span>{kind === "number" ? <input aria-label="New value" type="number" value={text} onInput={(e) => setText(e.currentTarget.value)} /> : <input aria-label="New value" value={text} onInput={(e) => setText(e.currentTarget.value)} />}</label>
+          )}
+          {error && text !== "" && <div class="notice warn">{error}</div>}
+          <table class="compact" style={{ marginTop: "0.6rem" }}>
+            <thead><tr><th>Object</th><th>Now</th><th>After</th></tr></thead>
+            <tbody>
+              {plan.map((p) => (
+                <tr key={p.object.objectId}>
+                  <td>{name(p.object)}</td>
+                  <td><code>{show(p.before)}</code></td>
+                  <td>{p.changes ? <code>{show(p.after)}</code> : <span class="muted">no change</span>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
+      <div class="actions">
+        <button type="button" onClick={props.onClose}>Cancel</button>
+        <button type="button" class="primary" disabled={busy || !changing.length} onClick={apply}>
+          {busy ? "Saving…" : `Change ${changing.length} object(s)`}
+        </button>
+      </div>
+    </Dialog>
+  );
 }

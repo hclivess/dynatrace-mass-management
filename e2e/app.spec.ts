@@ -265,6 +265,62 @@ test("flags API tokens that expire soon", async ({ app }) => {
   await expect(app.locator("tbody tr")).toHaveCount(1);
 });
 
+test("changes one field on every selected alerting profile, also inside its rules", async ({ app }) => {
+  await withEnvironments(app);
+  await app.goto("/#/settings?schema=builtin:alerting.profile");
+  await expect(app.getByText("Payments on-call")).toBeVisible();
+  await app.getByLabel("Select all").check();
+  await app.getByRole("button", { name: "Edit field…" }).click();
+  const dialog = app.getByRole("dialog", { name: "Edit a field on 3 object(s)" });
+  await dialog.getByLabel("Field").selectOption("severityRules[].delayInMinutes");
+  await dialog.getByLabel("New value").fill("10");
+  await expect(dialog.locator("tr", { hasText: "Payments on-call" })).toContainText("[10,10]");
+  await dialog.getByRole("button", { name: "Change 3 object(s)" }).click();
+  await app.getByRole("dialog", { name: /Change severityRules/ }).getByRole("button", { name: "Save changes" }).click();
+  const results = app.getByRole("dialog", { name: "severityRules[].delayInMinutes changed" });
+  await expect(results.getByRole("status")).toHaveText(/All 3 OK/);
+  await results.getByRole("button", { name: "Close" }).last().click();
+  // Rename with find and replace; nothing changes where the text is absent.
+  await app.getByLabel("Select all").check();
+  await app.getByRole("button", { name: "Edit field…" }).click();
+  await dialog.getByLabel("Field").selectOption("name");
+  await dialog.getByLabel("Replace text").check();
+  await dialog.getByLabel("Find").fill("on-call");
+  await dialog.getByLabel("Replace with").fill("pager");
+  await expect(dialog.locator("tr", { hasText: "Night shift" })).toContainText("no change");
+  await dialog.getByRole("button", { name: "Change 2 object(s)" }).click();
+  await app.getByRole("dialog", { name: /Change name on 2/ }).getByRole("button", { name: "Save changes" }).click();
+  await expect(app.getByRole("dialog", { name: "name changed" }).getByRole("status")).toHaveText(/All 2 OK/);
+  await app.getByRole("dialog", { name: "name changed" }).getByRole("button", { name: "Close" }).last().click();
+  await expect(app.getByText("Payments pager")).toBeVisible();
+});
+
+test("turns on availability alerting for many process groups", async ({ app }) => {
+  await withEnvironments(app);
+  await app.goto("/#/entities");
+  await app.getByLabel("Entity selector").fill('type("PROCESS_GROUP")');
+  await app.getByRole("button", { name: "Query" }).click();
+  await expect(app.getByText("payments-worker")).toBeVisible();
+  await app.getByLabel("Select all").check();
+  await app.getByRole("button", { name: "Availability alerting…" }).click();
+  const dialog = app.getByRole("dialog", { name: "Availability alerting for 4 process group(s)" });
+  await expect(dialog.locator("tr", { hasText: "checkout-api.jar" })).toContainText("no change");
+  await dialog.getByRole("button", { name: "Apply to 3 group(s)" }).click();
+  await app.getByRole("dialog", { name: /Change availability alerting on 3/ }).getByRole("button", { name: "Apply" }).click();
+  const results = app.getByRole("dialog", { name: "Availability alerting changed" });
+  await expect(results.getByRole("status")).toHaveText(/All 3 OK/);
+  await results.getByRole("button", { name: "Close" }).last().click();
+  // Now a threshold for all four: the existing object is updated, not duplicated.
+  await app.getByLabel("Select all").check();
+  await app.getByRole("button", { name: "Availability alerting…" }).click();
+  await dialog.getByLabel("Alerting").selectOption("ON_INSTANCE_COUNT_VIOLATION");
+  await dialog.getByLabel("Minimum running instances").fill("2");
+  await expect(dialog.locator("tr", { hasText: "nginx" })).toContainText("alert below 2 instance(s)");
+  await dialog.getByRole("button", { name: "Apply to 4 group(s)" }).click();
+  await app.getByRole("dialog", { name: /Change availability alerting on 4/ }).getByRole("button", { name: "Apply" }).click();
+  await expect(app.getByRole("dialog", { name: "Availability alerting changed" }).getByRole("status")).toHaveText(/All 4 OK/);
+});
+
 const PAGES: [string, string][] = [
   ["/hosts", "Hosts"], ["/activegates", "ActiveGates"], ["/network-zones", "Network zones"], ["/synthetic", "Synthetic monitors"], ["/maintenance", "Maintenance windows"],
   ["/problems", "Problems"], ["/events", "Events"], ["/metrics", "Metric explorer"], ["/logs", "Log search"], ["/dql", "DQL queries"], ["/slos", "SLOs"],

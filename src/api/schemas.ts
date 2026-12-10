@@ -18,6 +18,7 @@ export const SCHEMA_PRESETS: SchemaPreset[] = [
   { schemaId: "builtin:anomaly-detection.metric-events", label: "Metric events" },
   { schemaId: "builtin:os-services-monitoring", label: "OS services monitoring" },
   { schemaId: "builtin:processavailability", label: "Process availability" },
+  { schemaId: "builtin:availability.process-group-alerting", label: "Process group availability alerting (per group)" },
   { schemaId: "builtin:host.monitoring", label: "Host monitoring (per host)", replaces: "/api/config/v1/hosts/{id}/monitoring" },
   { schemaId: "builtin:host.monitoring.mode", label: "Host monitoring mode (per host)" },
 ];

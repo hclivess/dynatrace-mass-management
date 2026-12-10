@@ -25,6 +25,9 @@ export interface SearchEntry {
 
 /** Actions inside pages, by the words people use for them. */
 const ACTIONS: SearchEntry[] = [
+  { title: "Edit one field on many settings objects (alerting profiles, metric events, …)", where: "Settings 2.0 · select objects, then Edit field…", path: "/settings", params: { schema: "builtin:alerting.profile" }, keywords: "bulk edit change update alerting profile delay severity rename replace text find metric events field value" },
+  { title: "Enable process group availability alerting in bulk", where: "Entities & tags · query type(PROCESS_GROUP), select groups, then Availability alerting…", path: "/entities", keywords: "process group availability monitoring alert unavailable instances pgi bulk enable" },
+  { title: "Export problems of the last 60 or 90 days for Excel", where: "Problems · pick the range and status, then Export", path: "/problems", keywords: "excel csv report history months download problem list" },
   { title: "Switch monitoring mode (full-stack, infrastructure, discovery)", where: "Hosts · select hosts, then Set mode…", path: "/hosts", keywords: "infra only fullstack host units change mode" },
   { title: "Enable or disable monitoring on hosts", where: "Hosts · select hosts, then Enable monitoring or Disable monitoring", path: "/hosts", keywords: "turn off on oneagent stop start" },
   { title: "Select hosts from a pasted list or CSV", where: "Hosts · Select from list…", path: "/hosts", params: { paste: "1" }, keywords: "paste csv spreadsheet excel bulk import list ip fqdn" },

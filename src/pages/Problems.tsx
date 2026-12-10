@@ -4,7 +4,7 @@ import { useCurrent } from "../store/state";
 import { attempt } from "../api/outcomes";
 import { confirm, showResults, useBusy } from "../ui/feedback";
 import { useAsync } from "../ui/hooks";
-import { Async, Badge, humanize, PageHead, RangeSelect, time } from "../ui/Page";
+import { Async, Badge, humanize, PageHead, RANGES, RangeSelect, time } from "../ui/Page";
 import { Table, type Column } from "../ui/Table";
 
 export function Problems() {
@@ -46,7 +46,7 @@ export function Problems() {
           <option value="CLOSED">Closed</option>
           <option value="">All</option>
         </select>
-        <RangeSelect value={from} onChange={setFrom} />
+        <RangeSelect value={from} onChange={setFrom} options={PROBLEM_RANGES} />
       </PageHead>
       <Async state={state} what="Loading problems">
         {(problems) => (
@@ -68,3 +68,6 @@ export function Problems() {
     </>
   );
 }
+
+/** Longer ranges than the charts offer, for exporting problem history; Dynatrace returns what it still keeps. */
+const PROBLEM_RANGES: [string, string][] = [...RANGES, ["now-60d", "Last 60 days"], ["now-90d", "Last 90 days"]];

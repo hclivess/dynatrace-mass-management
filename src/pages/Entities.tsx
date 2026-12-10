@@ -2,18 +2,20 @@ import { useState } from "preact/hooks";
 import type { Entity } from "../api/types";
 import { useCurrent } from "../store/state";
 import { attempt } from "../api/outcomes";
+import { PG_ALERTING, pgAlertingValue, planPgAlerting, type PgAlertingMode } from "../api/pgalerting";
 import { confirm, Dialog, JsonView, showResults, useBusy } from "../ui/feedback";
 import { useAsync } from "../ui/hooks";
-import { Async, PageHead, time } from "../ui/Page";
+import { Async, Badge, PageHead, time } from "../ui/Page";
 import { Table, type Column } from "../ui/Table";
 
-/** Query any entity selector; select results to add or remove tags in bulk. */
+/** Query any entity selector; select results to add or remove tags, or set process group availability alerting, in bulk. */
 export function Entities() {
   const { client } = useCurrent()!;
   const [selector, setSelector] = useState('type("SERVICE")');
   const [applied, setApplied] = useState('type("SERVICE")');
   const [viewing, setViewing] = useState<Entity | null>(null);
   const [tagging, setTagging] = useState<{ entities: Entity[]; mode: "add" | "remove" } | null>(null);
+  const [alerting, setAlerting] = useState<Entity[] | null>(null);
   const types = useAsync((signal) => client.entityTypes(signal), [client]);
   const state = useAsync((signal) => client.entities(applied, "+tags,+managementZones,+lastSeenTms", "now-72h", signal), [client, applied]);
 
@@ -50,12 +52,14 @@ export function Entities() {
                 <strong>{selected.length} selected</strong>
                 <button type="button" onClick={() => setTagging({ entities: selected, mode: "add" })}>Add tag…</button>
                 <button type="button" onClick={() => setTagging({ entities: selected, mode: "remove" })}>Remove tag…</button>
+                {selected.some(isProcessGroup) && <button type="button" onClick={() => setAlerting(selected.filter(isProcessGroup))}>Availability alerting…</button>}
               </>
             )}
           />
         )}
       </Async>
       {viewing && <Dialog wide title={viewing.displayName} onClose={() => setViewing(null)}><JsonView value={viewing} /></Dialog>}
+      {alerting && <AvailabilityDialog groups={alerting} onClose={() => setAlerting(null)} />}
       {tagging && <TagDialog {...tagging} onClose={() => setTagging(null)} onDone={state.reload} />}
     </>
   );
@@ -107,6 +111,93 @@ function TagDialog(props: { entities: Entity[]; mode: "add" | "remove"; onClose:
           <button type="submit" class={props.mode === "remove" ? "danger" : "primary"} disabled={busy || !key.trim()}>{props.mode === "add" ? "Add tag" : "Remove tag"}</button>
         </div>
       </form>
+    </Dialog>
+  );
+}
+
+const isProcessGroup = (e: Entity) => e.entityId.startsWith("PROCESS_GROUP-");
+
+/**
+ * Turns process group availability alerting on or off for many groups at once; Dynatrace's UI
+ * only has it on each group's own settings page. Updates the group's object or creates one.
+ */
+function AvailabilityDialog(props: { groups: Entity[]; onClose: () => void }) {
+  const { client } = useCurrent()!;
+  const [mode, setMode] = useState<PgAlertingMode>("ON_PGI_UNAVAILABILITY");
+  const [threshold, setThreshold] = useState("1");
+  const [busy, run] = useBusy();
+  const current = useAsync(async (signal) => {
+    const ids = props.groups.map((g) => g.entityId);
+    const found = [];
+    // Keep the scopes list short enough for a URL.
+    for (let i = 0; i < ids.length; i += 50) found.push(...(await client.settings(PG_ALERTING, ids.slice(i, i + 50).join(","), signal)));
+    return found;
+  }, [client, props.groups]);
+
+  let error = "";
+  let value = null;
+  try {
+    value = pgAlertingValue(mode, Number(threshold));
+  } catch (e) {
+    error = (e as Error).message;
+  }
+  const plan = value && current.data ? planPgAlerting(props.groups, current.data, value) : [];
+  const changing = plan.filter((p) => p.changes);
+
+  const apply = () =>
+    run(async () => {
+      if (!value) return;
+      if (!(await confirm({ title: `Change availability alerting on ${changing.length} process group(s)?`, preview: changing.map((p) => ({ name: p.entity.displayName, change: `${p.before} → ${p.after}` })), action: "Apply" }))) return;
+      const outcomes = await attempt(
+        changing,
+        (p) => p.entity.displayName,
+        async (p) => {
+          if (p.existing) return client.updateSetting(p.existing.objectId, value, p.existing.schemaVersion);
+          const [r] = await client.writeSettings([{ schemaId: PG_ALERTING, scope: p.entity.entityId, value }]);
+          if (!r || r.code >= 300) throw new Error(r?.error?.message ?? `HTTP ${r?.code ?? "?"}`);
+          return r;
+        },
+        (_, p) => `${p.before} → ${p.after}`,
+      );
+      showResults("Availability alerting changed", outcomes);
+      props.onClose();
+    });
+
+  return (
+    <Dialog wide title={`Availability alerting for ${props.groups.length} process group(s)`} onClose={props.onClose}>
+      <label class="field">
+        <span>Alerting</span>
+        <select aria-label="Alerting" value={mode} onChange={(e) => setMode(e.currentTarget.value as PgAlertingMode)}>
+          <option value="ON_PGI_UNAVAILABILITY">Alert if any process instance becomes unavailable</option>
+          <option value="ON_INSTANCE_COUNT_VIOLATION">Alert if fewer than N instances are running</option>
+          <option value="off">Off</option>
+        </select>
+      </label>
+      {mode === "ON_INSTANCE_COUNT_VIOLATION" && (
+        <label class="field"><span>Minimum running instances</span><input aria-label="Minimum running instances" type="number" min={1} step={1} value={threshold} onInput={(e) => setThreshold(e.currentTarget.value)} /></label>
+      )}
+      {error && <div class="notice warn">{error}</div>}
+      <p class="muted">Problems open as availability problems and follow your alerting profiles like any other.</p>
+      <Async state={current} what="Reading current settings">
+        {() => (
+          <table class="compact">
+            <thead><tr><th>Process group</th><th>Now</th><th>After</th></tr></thead>
+            <tbody>
+              {plan.map((p) => (
+                <tr key={p.entity.entityId}>
+                  <td>{p.entity.displayName}</td>
+                  <td>{p.before === "off" ? <Badge kind="warn">off</Badge> : p.before}</td>
+                  <td>{p.changes ? p.after : <span class="muted">no change</span>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </Async>
+      <div class="actions">
+        <button type="button" onClick={props.onClose}>Cancel</button>
+        <button type="button" class="primary" disabled={busy || !changing.length} onClick={apply}>{busy ? "Applying…" : `Apply to ${changing.length} group(s)`}</button>
+      </div>
     </Dialog>
   );
 }

@@ -1,6 +1,6 @@
 {
   "name": "dynatrace-mass-management",
-  "version": "2.6.2",
+  "version": "2.7.0",
   "private": true,
   "type": "module",
   "description": "Manage many Dynatrace environments from one browser tab. No install, no server.",

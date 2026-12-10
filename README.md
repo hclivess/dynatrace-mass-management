@@ -22,10 +22,12 @@ Try it without a Dynatrace account:
    - enable or disable OneAgent monitoring, or switch monitoring mode, on hundreds of hosts in one batch;
    - pick hosts from a pasted list or a CSV file (names, short names, FQDNs, IP addresses or entity IDs; in a table, DMM finds the column that holds the hosts and skips the header row);
    - add or remove tags on any entity selector;
+   - turn process group availability alerting on or off for many process groups at once;
+   - change one field on many Settings 2.0 objects (a delay in every alerting profile's rules, a name prefix, a flag), set to a value or by find and replace;
    - put selected hosts into a maintenance window; end, extend, enable, disable or delete maintenance windows, and clear out the expired ones;
    - enable or disable synthetic monitors, add or remove their tags and locations, turn their outage alerting on or off;
    - give dashboards a new owner;
-   - close problems, mute vulnerabilities, revoke API tokens.
+   - close problems (and export up to 90 days of them), mute vulnerabilities, revoke API tokens.
 3. **Copy configuration between environments.** Pick any Settings 2.0 schema (auto-tags, maintenance windows, management zones, alerting profiles, notifications, metric events, …), select objects, choose target environments. Each target validates first, existing names are skipped, and failures are reported per object.
 4. **Export everything.** Every table exports to CSV or JSON; settings, dashboards and request naming rules export and import as JSON; Extensions 2.0 zips download exactly as uploaded (signature included) and upload after Dynatrace validates them.
 5. **See before, check after.** Every change shows a preview of what it will touch and asks first. Afterwards a result window lists what the API answered for each object, with the raw responses to read or download.
@@ -145,6 +147,12 @@ The hosted site's "Try it live" uses a read-only Playground token stored as the 
 `npm run mock` starts the mock on <http://localhost:8787/e/production> (also `staging`, `development`; token `dt0c01.MOCK…`). Its `/platform/…` paths refuse cross-site browser requests like the real platform domain and take `dt0s16.MOCK…` as Bearer. All its data is invented.
 
 Every push runs the tests on Linux, Windows and macOS and the end-to-end self-test. A push to `main` then deploys GitHub Pages; a tag `v*` attaches the zipped site with its `.sha256` to the GitHub release. The version lives only in `package.json`.
+
+## Changes in 2.7.0
+
+- **Edit a field on many settings objects**: on the Settings page, select objects, then *Edit field…*. Pick any field, including fields inside lists such as `severityRules[].delayInMinutes` of alerting profiles, and set it to a new value or replace text in it. Every object shows its value now and after; only those that change are saved, one by one, with Dynatrace's answer for each.
+- **Process group availability alerting in bulk**: on *Entities & tags*, query `type("PROCESS_GROUP")` (narrow it with tags or names), select groups, then *Availability alerting…*: alert when any instance becomes unavailable, alert below N running instances, or off. Each group's setting is updated or created; groups that already have it are left alone.
+- **Problems of the last 60 or 90 days** in the range picker, so a longer stretch exports to CSV for Excel in one go (as far back as your environment keeps problems).
 
 ## Changes in 2.6.2
 

@@ -46,6 +46,10 @@ function makeEnvironment(name, hostCount, seed) {
     maintenance("Black Friday freeze", now + 5 * 24 * HOUR, now + 6 * 24 * HOUR, []),
     setting("builtin:os-services-monitoring", "Print spooler", { name: "Print spooler", enabled: true, system: "WINDOWS" }, hosts[0].entityId),
     setting("builtin:management-zones", "checkout", { name: "checkout", rules: [] }),
+    setting("builtin:alerting.profile", "Payments on-call", { name: "Payments on-call", managementZone: null, severityRules: [{ severityLevel: "AVAILABILITY", delayInMinutes: 0, tagFilterIncludeMode: "NONE" }, { severityLevel: "ERROR", delayInMinutes: 5, tagFilterIncludeMode: "NONE" }], eventFilters: [] }),
+    setting("builtin:alerting.profile", "Search on-call", { name: "Search on-call", managementZone: null, severityRules: [{ severityLevel: "AVAILABILITY", delayInMinutes: 0, tagFilterIncludeMode: "NONE" }], eventFilters: [] }),
+    setting("builtin:alerting.profile", "Night shift", { name: "Night shift", managementZone: null, severityRules: [{ severityLevel: "AVAILABILITY", delayInMinutes: 15, tagFilterIncludeMode: "NONE" }], eventFilters: [] }),
+    setting("builtin:availability.process-group-alerting", "Alert if any instance is unavailable", { enabled: true, alertingMode: "ON_PGI_UNAVAILABILITY" }, `PROCESS_GROUP-${seed}00000000000001`),
     ...hosts.slice(0, Math.ceil(hostCount / 6)).map((h) => setting("builtin:host.monitoring", "Monitoring disabled", { enabled: false }, h.entityId)),
   ];
   const problems = Array.from({ length: Math.max(1, Math.floor(hostCount / 5)) }, (_, i) => ({
@@ -62,6 +66,7 @@ function makeEnvironment(name, hostCount, seed) {
   }));
   return {
     name,
+    seed,
     hosts,
     settings,
     problems,
@@ -124,6 +129,7 @@ const SCHEMAS = [
   ["builtin:anomaly-detection.metric-events", "Metric events"],
   ["builtin:os-services-monitoring", "OS services monitoring"],
   ["builtin:processavailability", "Process availability"],
+  ["builtin:availability.process-group-alerting", "Process group availability monitoring"],
   ["builtin:host.monitoring", "Monitoring"],
   ["builtin:host.monitoring.mode", "Monitoring mode"],
   ["builtin:logmonitoring.log-storage-settings", "Log storage"],
@@ -192,6 +198,7 @@ function route(e, method, path, url, body, accept) {
       const kind = selector.includes("HTTP_CHECK") ? "HTTP_CHECK" : "SYNTHETIC_TEST";
       items = e.monitors.filter((m) => m.entityId.startsWith(kind)).map((m) => ({ entityId: m.entityId, displayName: m.name, type: kind, tags: (m.tags ?? []).map((t) => ({ ...t, stringRepresentation: t.value ? `${t.key}:${t.value}` : t.key })) }));
     }
+    if (selector.includes("PROCESS_GROUP")) items = ["checkout-api.jar", "search-indexer", "payments-worker", "nginx"].map((n, i) => ({ entityId: `PROCESS_GROUP-${e.seed}0000000000000${i + 1}`, displayName: n, type: "PROCESS_GROUP", tags: [{ context: "CONTEXTLESS", key: "app", value: "shop", stringRepresentation: "app:shop" }], managementZones: [], lastSeenTms: now }));
     if (selector.includes("SERVICE")) items = e.hosts.slice(0, 6).map((h, i) => ({ ...h, entityId: `SERVICE-${h.entityId.slice(5)}`, displayName: ["CheckoutService", "SearchService", "PaymentGateway", "CatalogApi", "EdgeProxy", "CartService"][i], type: "SERVICE" }));
     return ok(page(items, "entities", url, 50));
   }
