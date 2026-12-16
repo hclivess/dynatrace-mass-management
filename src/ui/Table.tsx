@@ -101,7 +101,7 @@ export function Table<T>(props: TableProps<T>) {
         />
         <span class="muted">
           {visible.length === rows.length ? `${rows.length}` : `${visible.length} of ${rows.length}`} rows
-          {selected.size > 0 && ` · ${selected.size} selected`}
+          {!props.bulk && selected.size > 0 && ` · ${selected.size} selected`}
         </span>
         <span class="spacer" />
         <button type="button" class="small" onClick={() => exportRows("csv")} disabled={!visible.length}>
@@ -112,7 +112,13 @@ export function Table<T>(props: TableProps<T>) {
         </button>
       </div>
       {props.bulk && selectedRows.length > 0 && (
-        <div class="bulk-bar">{props.bulk(selectedRows, () => setSelected(new Set()))}</div>
+        <div class="bulk-bar">
+          <strong>{selectedRows.length} selected</strong>
+          <button type="button" class="link clear" onClick={() => setSelected(new Set())}>
+            Clear selection
+          </button>
+          {props.bulk(selectedRows, () => setSelected(new Set()))}
+        </div>
       )}
       <div class="table-scroll">
         <table>
@@ -147,7 +153,7 @@ export function Table<T>(props: TableProps<T>) {
             {visible.slice(0, limit).map((row) => {
               const key = rowKey(row);
               return (
-                <tr key={key} class={props.onRowClick ? "clickable" : ""} onClick={() => props.onRowClick?.(row)}>
+                <tr key={key} class={[props.onRowClick ? "clickable" : "", props.selectable && selected.has(key) ? "selected" : ""].join(" ").trim()} onClick={() => props.onRowClick?.(row)}>
                   {props.selectable && (
                     <td class="check" onClick={(e) => e.stopPropagation()}>
                       <input type="checkbox" aria-label="Select row" checked={selected.has(key)} onChange={() => toggle(key)} />

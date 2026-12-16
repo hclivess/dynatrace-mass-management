@@ -148,6 +148,13 @@ The hosted site's "Try it live" uses a read-only Playground token stored as the 
 
 Every push runs the tests on Linux, Windows and macOS and the end-to-end self-test. A push to `main` then deploys GitHub Pages; a tag `v*` attaches the zipped site with its `.sha256` to the GitHub release. The version lives only in `package.json`.
 
+## Changes in 2.8.0
+
+- **New icon and type**: one icon in the browser tab, the sidebar and the unlock screen; headings and figures use Windows 11's Segoe UI Variable, and the system font elsewhere.
+- **Clearer selection**: selected rows are highlighted, and every bulk action bar shows how many are selected and has *Clear selection*.
+- **Works on a phone**: the page no longer scrolls sideways, summary tiles sit two to a row, and a tap outside the menu closes it.
+- Summary tiles fill the row on wide screens, and host units use the same number format in the table and the tile.
+
 ## Changes in 2.7.1
 
 - **Synthetic monitor frequency in bulk**: filter the Synthetic page (for example by a tag), select all, then *Frequency…*. Each monitor shows how often it runs now; pick every 1 minute to every 4 hours, or on demand only. Browser monitors that cannot run that often are left out and say why.

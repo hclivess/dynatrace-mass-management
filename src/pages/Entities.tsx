@@ -49,7 +49,6 @@ export function Entities() {
             onRowClick={(e) => client.entity(e.entityId).then(setViewing, () => setViewing(e))}
             bulk={(selected) => (
               <>
-                <strong>{selected.length} selected</strong>
                 <button type="button" onClick={() => setTagging({ entities: selected, mode: "add" })}>Add tag…</button>
                 <button type="button" onClick={() => setTagging({ entities: selected, mode: "remove" })}>Remove tag…</button>
                 {selected.some(isProcessGroup) && <button type="button" onClick={() => setAlerting(selected.filter(isProcessGroup))}>Availability alerting…</button>}

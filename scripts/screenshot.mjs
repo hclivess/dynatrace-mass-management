@@ -147,6 +147,7 @@ if (onlyShots) {
       await pause(1100);
       await page.getByRole("dialog").getByRole("button", { name: "Disable" }).click();
       await pause(1600);
+      await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).last().click();
       await page.getByRole("link", { name: "Settings 2.0" }).click();
       await page.waitForLoadState("networkidle");
       await pause(900);
@@ -160,8 +161,14 @@ if (onlyShots) {
       await dialog.getByLabel("Skip objects whose name already exists in the target").uncheck();
       await pause(600);
       await dialog.getByRole("button", { name: /Copy to 2 environment/ }).click();
+      await pause(1200);
+      await dialog.last().getByRole("button", { name: "Copy", exact: true }).click();
       await pause(2000);
-      await dialog.getByRole("button", { name: "Close", exact: true }).last().click();
+      // The results open on top of the copy dialog: close both.
+      while (await dialog.count()) {
+        await dialog.last().getByRole("button", { name: "Close", exact: true }).last().click();
+        await pause(400);
+      }
       await page.getByRole("link", { name: "Metric explorer" }).click();
       await page.waitForLoadState("networkidle");
       await pause(500);

@@ -45,7 +45,7 @@ function Shell() {
     <div class="app">
       <nav class={`sidebar${menuOpen ? " open" : ""}`} aria-label="Main" onClick={() => setMenuOpen(false)}>
         <a class="brand" href="#/">
-          <span class="brand-mark" aria-hidden="true" />
+          <BrandMark />
           <span class="brand-text">
             <b>DMM</b>
             <span>Mass Management</span>
@@ -84,6 +84,7 @@ function Shell() {
           Not affiliated with Dynatrace.
         </p>
       </nav>
+      {menuOpen && <div class="menu-scrim" onClick={() => setMenuOpen(false)} />}
       <div class="workspace">
         <header class="topbar">
           <button type="button" class="menu-toggle icon-button" onClick={() => setMenuOpen(!menuOpen)} aria-expanded={menuOpen} aria-label="Menu">
@@ -121,6 +122,11 @@ function Shell() {
       </div>
     </div>
   );
+}
+
+/** The page's own icon, taken from its <link> so the logo is drawn in one place: public/icon.svg. */
+function BrandMark() {
+  return <img class="brand-mark" alt="" src={document.querySelector<HTMLLinkElement>('link[rel="icon"]')?.href} />;
 }
 
 /** The scopes a page needs that the token lacks, or null when it has one of them or we cannot tell. */
@@ -202,7 +208,7 @@ function Unlock() {
           });
         }}
       >
-        <div class="brand"><span class="brand-mark" aria-hidden="true" /><span class="brand-text"><b>DMM</b><span>Mass Management</span></span></div>
+        <div class="brand"><BrandMark /><span class="brand-text"><b>DMM</b><span>Mass Management</span></span></div>
         <p class="muted">Your environments are saved on this device, encrypted. Enter the passphrase to open them.</p>
         <label class="field">
           <span>Passphrase</span>

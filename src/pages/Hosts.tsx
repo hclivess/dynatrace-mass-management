@@ -109,7 +109,7 @@ export function Hosts() {
     { key: "mode", label: "Mode", value: (r) => r.mode, render: (r) => humanize(r.mode) },
     { key: "group", label: "Host group", value: (r) => String(r.host.properties?.hostGroupName ?? "") },
     { key: "os", label: "OS", value: (r) => String(r.host.properties?.osType ?? ""), render: (r) => humanize(String(r.host.properties?.osType ?? "")) },
-    { key: "units", label: "Host units", align: "right", value: (r) => r.hostUnits },
+    { key: "units", label: "Host units", align: "right", value: (r) => r.hostUnits, render: (r) => (r.hostUnits === undefined ? "" : round(r.hostUnits)) },
     { key: "agent", label: "Agent", value: (r) => r.agentVersion },
     { key: "seen", label: "Last seen", value: (r) => r.host.lastSeenTms, render: (r) => <Ago ms={r.host.lastSeenTms} /> },
     { key: "tags", label: "Tags", truncate: true, value: (r) => (r.host.tags ?? []).map((t) => t.stringRepresentation).join(" "), render: (r) => <div class="tags">{(r.host.tags ?? []).slice(0, 1).map((t) => <span class="badge" key={t.stringRepresentation}>{t.stringRepresentation}</span>)}{(r.host.tags?.length ?? 0) > 1 && <span class="muted">+{r.host.tags!.length - 1}</span>}</div> },
@@ -140,7 +140,6 @@ export function Hosts() {
               empty="No hosts reported in the last 3 days."
               bulk={(selected, clear) => (
                 <>
-                  <strong>{selected.length} selected</strong>
                   <button type="button" disabled={busy} onClick={() => setMonitoring(selected, true, clear)}>Enable monitoring</button>
                   <button type="button" class="danger-outline" disabled={busy} onClick={() => setMonitoring(selected, false, clear)}>Disable monitoring</button>
                   <select
@@ -159,7 +158,6 @@ export function Hosts() {
                     <option value="DISCOVERY">Discovery</option>
                   </select>
                   <button type="button" disabled={busy} onClick={() => setMaintaining(selected.map((r) => r.host))}>Maintenance window…</button>
-                  <span class="muted">Tip: filter by host group, then select all.</span>
                 </>
               )}
             />

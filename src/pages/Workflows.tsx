@@ -157,7 +157,6 @@ export function Workflows() {
               empty="No workflows in this environment, or the token may not see them."
               bulk={(selected, clear) => (
                 <>
-                  <strong>{selected.length} selected</strong>
                   <button type="button" class="primary" disabled={busy} onClick={() => runNow(selected)}>Run now</button>
                   <button type="button" disabled={busy} onClick={() => deploy(selected, true, clear)}>Activate</button>
                   <button type="button" disabled={busy} onClick={() => deploy(selected, false, clear)}>Deactivate</button>
@@ -188,7 +187,6 @@ export function Workflows() {
               const running = selected.filter((x) => x.state === "RUNNING" || x.state === "PAUSED");
               return (
                 <>
-                  <strong>{selected.length} selected</strong>
                   <button type="button" class="danger-outline" disabled={busy || !running.length} onClick={() => cancel(running, clear)}>
                     Cancel {running.length ? plural(running.length, "running execution") : "(none running)"}
                   </button>

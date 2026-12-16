@@ -90,7 +90,6 @@ export function Settings() {
             empty="No objects for this schema."
             bulk={(selected, clear) => (
               <>
-                <strong>{selected.length} selected</strong>
                 <button type="button" class="primary" onClick={() => setCopying(selected)}>Copy to environments…</button>
                 <button type="button" onClick={() => setEditing(selected)}>Edit field…</button>
                 <button type="button" onClick={() => setScoping(selected)}>Copy to scope…</button>
