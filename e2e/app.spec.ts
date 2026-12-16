@@ -341,7 +341,7 @@ const PAGES: [string, string][] = [
   ["/hosts", "Hosts"], ["/activegates", "ActiveGates"], ["/network-zones", "Network zones"], ["/synthetic", "Synthetic monitors"], ["/maintenance", "Maintenance windows"],
   ["/problems", "Problems"], ["/events", "Events"], ["/metrics", "Metric explorer"], ["/logs", "Log search"], ["/dql", "DQL queries"], ["/slos", "SLOs"],
   ["/releases", "Releases"], ["/settings", "Auto-tag rules"], ["/entities", "Entities & tags"], ["/dashboards", "Dashboards (classic)"],
-  ["/request-naming", "Request naming"], ["/extensions", "Extensions"], ["/vulnerabilities", "Vulnerabilities"], ["/tokens", "API tokens"], ["/audit", "Audit log"],
+  ["/request-naming", "Request naming"], ["/extensions", "Extensions"], ["/extension-versions", "Extension versions"], ["/extension-configs", "Extension configurations"], ["/vulnerabilities", "Vulnerabilities"], ["/tokens", "API tokens"], ["/audit", "Audit log"],
 ];
 
 for (const [path, title] of PAGES) {
@@ -423,6 +423,56 @@ test("downloads an extension's zip and uploads one after Dynatrace validates it"
   await app.getByRole("dialog").getByRole("button", { name: "Upload" }).click();
   await expect(app.getByRole("dialog", { name: "Extension uploaded" }).getByLabel("API responses")).toContainText("custom:com.example.uploaded 1.0.0 uploaded");
   await expect(app.locator("main tbody tr", { hasText: "custom:com.example.uploaded" })).toHaveCount(1);
+});
+
+test("compares extension versions across environments and opens an environment's configurations", async ({ app }) => {
+  await withEnvironments(app);
+  await app.goto("/#/extension-versions");
+  const row = app.locator("tbody tr", { hasText: "snmp-generic" });
+  await expect(row.locator(".badge.warn")).toHaveText("2.4.1");
+  await expect(row.locator(".badge.ok")).toHaveCount(2);
+  await expect(row).toContainText("2 of 2 configurations older");
+  await row.getByRole("button", { name: /in Staging$/ }).click();
+  await expect(app.locator("main h1")).toHaveText("Extension configurations");
+  await expect(app.locator("tbody tr")).toHaveCount(2);
+  await app.getByRole("button", { name: "Show all extensions" }).click();
+  await expect(app.locator("tbody tr")).toHaveCount(4);
+});
+
+test("moves extension configurations to another version, feature sets included", async ({ app }) => {
+  await withEnvironments(app, [ENVIRONMENTS[1]!]);
+  await app.goto("/#/extension-configs?extension=com.dynatrace.extension.snmp-generic");
+  await app.getByLabel("Select all").check();
+  await app.getByRole("button", { name: "Change version…" }).click();
+  const dialog = app.getByRole("dialog", { name: /^Version of 2/ });
+  await dialog.getByLabel("Version of com.dynatrace").selectOption("2.5.0");
+  await expect(dialog).toContainText("2.4.1 → 2.5.0; feature sets off: if-mib");
+  await expect(dialog).toContainText("already on it");
+  await dialog.getByRole("button", { name: /^Change 1 configuration/ }).click();
+  const asked = app.getByRole("dialog", { name: /Change the version of 1/ });
+  await asked.getByRole("button", { name: "Change version" }).click();
+  await expect(app.getByRole("dialog", { name: "Extension configurations changed" })).toContainText("2.4.1 → 2.5.0");
+  await expect(app.locator("main tbody .badge.warn")).toHaveCount(0);
+});
+
+test("moves extension configurations to another ActiveGate group, asking for hidden passwords", async ({ app }) => {
+  await withEnvironments(app, [ENVIRONMENTS[2]!]);
+  await app.goto("/#/extension-configs");
+  await app.getByLabel("Select all").check();
+  await app.getByRole("button", { name: "ActiveGate group…" }).click();
+  const dialog = app.getByRole("dialog", { name: /^ActiveGate group of 4/ });
+  await dialog.getByLabel("Move to").selectOption("datacenter-2");
+  await expect(dialog).toContainText("runs on hosts");
+  await expect(dialog.getByText("left out until its password is typed below")).toHaveCount(2);
+  await expect(dialog.getByRole("button", { name: /^Move 1 configuration/ })).toBeEnabled();
+  await dialog.getByLabel(/share their passwords/).check();
+  await dialog.locator("input[type=password]").fill("sample");
+  await dialog.getByRole("button", { name: /^Move 3 configuration/ }).click();
+  const asked = app.getByRole("dialog", { name: /Move 3 configuration/ });
+  await asked.getByRole("button", { name: "Move", exact: true }).click();
+  await expect(app.getByRole("dialog", { name: "ActiveGate group changed" })).toContainText("original deleted");
+  await expect(app.locator("main tbody tr", { hasText: "ActiveGate group datacenter-2" })).toHaveCount(3);
+  await expect(app.locator("main tbody tr")).toHaveCount(4);
 });
 
 test("API explorer calls any endpoint on several environments, JSON and binary", async ({ app }) => {

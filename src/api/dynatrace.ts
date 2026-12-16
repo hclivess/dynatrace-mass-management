@@ -255,8 +255,8 @@ export class Dynatrace {
     return page.items;
   }
 
-  async extensionConfigs(name: string, signal?: AbortSignal): Promise<{ objectId: string; value?: unknown }[]> {
-    const page = await this.http.paginate<{ objectId: string; value?: unknown }>(
+  async extensionConfigs(name: string, signal?: AbortSignal): Promise<{ objectId: string; scope?: string; value?: unknown }[]> {
+    const page = await this.http.paginate<{ objectId: string; scope?: string; value?: unknown }>(
       `/api/v2/extensions/${encodeURIComponent(name)}/monitoringConfigurations`,
       "items",
       { pageSize: 100 },

@@ -24,6 +24,7 @@ export const REQUIRED_SCOPES: { scope: string; for: string }[] = [
   { scope: "extensions.read", for: "Extensions" },
   { scope: "extensions.write", for: "Removing extension versions" },
   { scope: "extensionConfigurations.read", for: "Extension monitoring configurations" },
+  { scope: "extensionConfigurations.write", for: "Upgrading extension configurations and changing their ActiveGate group" },
   { scope: "auditLogs.read", for: "Audit log" },
   { scope: "releases.read", for: "Releases" },
   { scope: "logs.read", for: "Log search" },

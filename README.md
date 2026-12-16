@@ -26,6 +26,7 @@ Try it without a Dynatrace account:
    - change one field on many Settings 2.0 objects (a delay in every alerting profile's rules, a name prefix, a flag), set to a value or by find and replace;
    - put selected hosts into a maintenance window; end, extend, enable, disable or delete maintenance windows, and clear out the expired ones;
    - enable or disable synthetic monitors, change how often they run, add or remove their tags and locations, turn their outage alerting on or off;
+   - move Extensions 2.0 monitoring configurations to another version or another ActiveGate group;
    - give dashboards a new owner;
    - close problems (and export up to 90 days of them), mute vulnerabilities, revoke API tokens.
 3. **Copy configuration between environments.** Pick any Settings 2.0 schema (auto-tags, maintenance windows, management zones, alerting profiles, notifications, metric events, …), select objects, choose target environments. Each target validates first, existing names are skipped, and failures are reported per object.
@@ -72,7 +73,7 @@ Scopes for a classic token, by page — give only what you use:
 | Vulnerabilities | `securityProblems.read` | `securityProblems.write` |
 | SLOs | `slo.read` | `slo.write` |
 | ActiveGates, Network zones | `activeGates.read`, `networkZones.read` | `networkZones.write` |
-| Extensions | `extensions.read`, `extensionConfigurations.read` | `extensions.write` |
+| Extensions, Extension versions, Extension configurations | `extensions.read`, `extensionConfigurations.read` | `extensions.write`, `extensionConfigurations.write` |
 | Dashboards, Request naming | `ReadConfig` | `WriteConfig` |
 | Synthetic monitors | `ReadSyntheticData` | `ExternalSyntheticIntegration` |
 | Releases, Log search, Audit log | `releases.read`, `logs.read`, `auditLogs.read` | |
@@ -147,6 +148,14 @@ The hosted site's "Try it live" uses a read-only Playground token stored as the 
 `npm run mock` starts the mock on <http://localhost:8787/e/production> (also `staging`, `development`; token `dt0c01.MOCK…`). Its `/platform/…` paths refuse cross-site browser requests like the real platform domain and take `dt0s16.MOCK…` as Bearer. All its data is invented.
 
 Every push runs the tests on Linux, Windows and macOS and the end-to-end self-test. A push to `main` then deploys GitHub Pages; a tag `v*` attaches the zipped site with its `.sha256` to the GitHub release. The version lives only in `package.json`.
+
+## Changes in 2.9.0
+
+- **Extension versions across environments**: one table with the active version of every extension in each environment. It marks versions older than the newest one installed anywhere, and counts the monitoring configurations left behind.
+- **Extension configurations in bulk**: a new page lists every monitoring configuration with its version, ActiveGate group and feature sets.
+  - *Change version…* moves the selected ones to another installed version. Feature sets the new version no longer has are shown and turned off, and new ones can be turned on.
+  - *ActiveGate group…* moves the selected ones to another group. Dynatrace cannot change the group of an existing configuration, so DMM creates a copy and deletes the original only after Dynatrace confirms the copy. The copies get new IDs, and passwords have to be typed again.
+- Changing configurations needs the `extensionConfigurations.write` scope.
 
 ## Changes in 2.8.0
 

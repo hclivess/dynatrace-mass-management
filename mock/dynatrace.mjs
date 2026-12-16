@@ -72,7 +72,7 @@ function makeEnvironment(name, hostCount, seed) {
     problems,
     activeGates: [
       { id: `ag-${seed}-1`, hostname: `ag-${name}-01`, version: "1.329.30", type: "ENVIRONMENT", osType: "LINUX", networkZone: "default", group: "default", autoUpdateStatus: "UP2DATE", offlineSince: null, modules: [{ type: "KUBERNETES", enabled: true }, { type: "EXTENSIONS_V2", enabled: true }] },
-      { id: `ag-${seed}-2`, hostname: `ag-${name}-02`, version: "1.327.12", type: "ENVIRONMENT", osType: "LINUX", networkZone: "default", group: "default", autoUpdateStatus: "OUTDATED", offlineSince: seed === 2 ? now - 5 * HOUR : null, modules: [{ type: "SYNTHETIC", enabled: true }] },
+      { id: `ag-${seed}-2`, hostname: `ag-${name}-02`, version: "1.327.12", type: "ENVIRONMENT", osType: "LINUX", networkZone: "default", group: "datacenter-2", autoUpdateStatus: "OUTDATED", offlineSince: seed === 2 ? now - 5 * HOUR : null, modules: [{ type: "SYNTHETIC", enabled: true }, { type: "EXTENSIONS_V2", enabled: true }] },
     ],
     slos: [
       { id: `slo-${seed}-1`, name: "Checkout availability", enabled: true, status: "SUCCESS", evaluatedPercentage: 99.962, errorBudget: 0.462, target: 99.5, warning: 99.8, timeframe: "-1w" },
@@ -117,7 +117,7 @@ function setting(schemaId, summary, value, scope = "environment") {
 }
 
 
-const PERSONAL_SCOPES = ["activeGates.read", "apiTokens.read", "apiTokens.write", "entities.read", "entities.write", "events.ingest", "events.read", "extensionConfigurations.read", "extensions.read", "extensions.write", "metrics.read", "networkZones.read", "networkZones.write", "oneAgents.read", "problems.read", "problems.write", "releases.read", "securityProblems.read", "securityProblems.write", "settings.read", "settings.write", "slo.read", "slo.write"];
+const PERSONAL_SCOPES = ["activeGates.read", "apiTokens.read", "apiTokens.write", "entities.read", "entities.write", "events.ingest", "events.read", "extensionConfigurations.read", "extensionConfigurations.write", "extensions.read", "extensions.write", "metrics.read", "networkZones.read", "networkZones.write", "oneAgents.read", "problems.read", "problems.write", "releases.read", "securityProblems.read", "securityProblems.write", "settings.read", "settings.write", "slo.read", "slo.write"];
 const CLASSIC_ONLY_SCOPES = ["ReadConfig", "WriteConfig", "auditLogs.read", "logs.read", "ReadSyntheticData", "ExternalSyntheticIntegration"];
 
 const SCHEMAS = [
@@ -176,6 +176,61 @@ function series(seed, points = 96) {
     values.push(Math.round(v * 100) / 100);
   }
   return { timestamps, values };
+}
+
+// Extensions: each environment is at a different point of the same rollout.
+const SNMP = "com.dynatrace.extension.snmp-generic";
+const QUEUE = "custom:com.example.queue-depth";
+
+function sampleExtensions(seed) {
+  const version = (extensionName, version, active) => ({ extensionName, version, author: { name: extensionName === SNMP ? "Dynatrace" : "Platform team" }, active });
+  if (seed === 1) return [version(SNMP, "2.4.1", true), version(SNMP, "2.5.0", false), version(QUEUE, "1.0.3", true)];
+  if (seed === 2) return [version(SNMP, "2.4.1", false), version(SNMP, "2.5.0", true), version(QUEUE, "1.0.3", true)];
+  return [version(SNMP, "2.5.0", true), version(QUEUE, "1.0.3", false), version(QUEUE, "1.1.0", true)];
+}
+
+function sampleExtensionConfigs(seed) {
+  const snmp = (n, description, version, scope) => ({
+    objectId: `cfg-snmp-${seed}-${n}`, extension: SNMP, scope,
+    value: { enabled: true, description, version, activationContext: "REMOTE", featureSets: version === "2.4.1" ? ["default", "if-mib"] : ["default", "interfaces"], snmp: { devices: [{ ip: `192.0.2.${seed * 10 + n}`, port: 161 }], authentication: { type: "SNMPv3", userName: "monitoring", useCredentialVault: false, authPassword: `sample-${seed}-${n}` } } },
+  });
+  return [
+    snmp(1, "Core switches", seed === 3 ? "2.5.0" : "2.4.1", "ag_group-default"),
+    snmp(2, "Access switches", seed === 1 ? "2.4.1" : "2.5.0", "ag_group-default"),
+    { objectId: `cfg-queue-${seed}-1`, extension: QUEUE, scope: "ag_group-default", value: { enabled: true, description: "Order queues", version: seed === 3 ? "1.1.0" : "1.0.3", activationContext: "REMOTE", featureSets: ["default"], endpoint: { url: "https://queue.example.com", useCredentialVault: true, credentialVaultId: "CREDENTIALS_VAULT-0000000000000001" } } },
+    { objectId: `cfg-queue-${seed}-2`, extension: QUEUE, scope: `HOST-A1B2C3D4E5F6${seed}000`, value: { enabled: false, description: "Local test queue", version: "1.0.3", activationContext: "LOCAL", featureSets: ["default"] } },
+  ];
+}
+
+function featureSetsOf(extension) {
+  if (extension.extensionName === SNMP) return extension.version === "2.4.1" ? ["default", "if-mib", "qos"] : ["default", "interfaces", "qos"];
+  return ["default"];
+}
+
+const SNMP_SCHEMA = {
+  properties: { enabled: { type: "boolean" }, description: { type: "text" }, version: { type: "text" }, snmp: { type: { $ref: "#/types/snmp" } } },
+  types: {
+    snmp: { type: "object", properties: { devices: { type: "list", items: { type: { $ref: "#/types/device" } } }, authentication: { type: { $ref: "#/types/authentication" } } } },
+    device: { type: "object", properties: { ip: { type: "text" }, port: { type: "integer" } } },
+    authentication: { type: "object", properties: { type: { type: "text" }, userName: { type: "text" }, useCredentialVault: { type: "boolean" }, authPassword: { type: "secret", precondition: { type: "EQUALS", property: "useCredentialVault", expectedValue: false } } } },
+  },
+};
+
+const HIDDEN = "***169***";
+
+/** A configuration as the API returns it, with its password hidden. */
+function shownConfig({ objectId, scope, value }) {
+  const copy = structuredClone(value);
+  if (copy.snmp?.authentication?.authPassword) copy.snmp.authentication.authPassword = HIDDEN;
+  return { objectId, scope, value: copy };
+}
+
+/** What is wrong with a configuration, or null. */
+function configProblem(value, versions) {
+  const version = versions.find((x) => x.version === value?.version);
+  if (!version) return `Version ${value?.version} is not installed`;
+  const unknown = (value.featureSets ?? []).filter((f) => !featureSetsOf(version).includes(f));
+  return unknown.length ? `Unknown feature set ${unknown.join(", ")}` : null;
 }
 
 function route(e, method, path, url, body, accept) {
@@ -308,7 +363,8 @@ function route(e, method, path, url, body, accept) {
   }
   if (method === "GET" && path === "/api/v2/activeGates") return ok({ activeGates: e.activeGates });
   if (method === "GET" && path === "/api/v2/networkZones") return ok({ networkZones: [{ id: "default", description: "Default zone", numOfOneAgentsUsing: e.hosts.length, numOfConfiguredActiveGates: 2 }, { id: "eu.prague", description: "Prague data centre", alternativeZones: ["default"], numOfOneAgentsUsing: 0, numOfConfiguredActiveGates: 0 }] });
-  e.extensions ??= [{ extensionName: "com.dynatrace.extension.snmp-generic", version: "2.4.1", author: { name: "Dynatrace" }, active: true }, { extensionName: "custom:com.example.queue-depth", version: "1.0.3", author: { name: "Platform team" }, active: true }];
+  e.extensions ??= sampleExtensions(e.seed);
+  e.extensionConfigs ??= sampleExtensionConfigs(e.seed);
   if (method === "GET" && path === "/api/v2/extensions") return ok(page(e.extensions, "extensions", url));
   if (method === "POST" && path === "/api/v2/extensions") {
     // The mock cannot read the zip; every upload is the same sample extension.
@@ -316,12 +372,12 @@ function route(e, method, path, url, body, accept) {
     if (url.searchParams.get("validateOnly") !== "true" && !e.extensions.some((x) => x.extensionName === uploaded.extensionName)) e.extensions.push(uploaded);
     return ok(uploaded, 201);
   }
-  const extension = path.match(/^\/api\/v2\/extensions\/([^/]+)(?:\/([^/]+))?(?:\/([^/]+))?$/);
+  const extension = path.match(/^\/api\/v2\/extensions\/([^/]+)(?:\/([^/]+))?(?:\/([^/]+))?(?:\/([^/]+))?$/);
   if (extension && extension[1] !== "schemas") {
     const name = decodeURIComponent(extension[1]);
     const versions = e.extensions.filter((x) => x.extensionName === name);
     if (!versions.length) return { status: 404, body: { error: { code: 404, message: `Extension ${name} not found` } } };
-    const [, , second, third] = extension;
+    const [, , second, third, fourth] = extension;
     if (!second && method === "GET") return ok(page(versions, "extensions", url));
     if (second === "environmentConfiguration") {
       const active = versions.find((x) => x.active);
@@ -330,13 +386,45 @@ function route(e, method, path, url, body, accept) {
       versions.forEach((x) => (x.active = x.version === body?.version));
       return ok({ version: body?.version });
     }
-    if (second === "monitoringConfigurations" && !third && method === "GET") return ok(page([{ objectId: `cfg-${name}`, value: { enabled: true, description: "Sample configuration" } }], "items", url));
+    if (second === "monitoringConfigurations") {
+      const notFound = { status: 404, body: { error: { code: 404, message: "Monitoring configuration not found" } } };
+      if (!third && method === "GET") return ok(page(e.extensionConfigs.filter((c) => c.extension === name).map(shownConfig), "items", url, 20));
+      if (!third && method === "POST") {
+        // Like Dynatrace: one entry per configuration, errors included.
+        const answers = body.map(({ scope, value }) => {
+          const problem = !scope ? "scope is required" : configProblem(value, versions);
+          if (problem) return { error: { code: 400, message: problem } };
+          const objectId = `cfg-${crypto.randomUUID().slice(0, 8)}`;
+          e.extensionConfigs.push({ objectId, extension: name, scope, value });
+          return { code: 200, objectId };
+        });
+        return ok(answers, answers.every((a) => a.error) ? 400 : answers.some((a) => a.error) ? 207 : 200);
+      }
+      const config = e.extensionConfigs.find((c) => c.extension === name && c.objectId === decodeURIComponent(third ?? ""));
+      if (!config) return notFound;
+      if (fourth === "status" && method === "GET") return ok({ status: "OK", timestamp: now });
+      if (fourth) return notFound;
+      if (method === "GET") return ok(shownConfig(config));
+      if (method === "PUT") {
+        const problem = configProblem(body?.value, versions);
+        if (problem) return ok({ error: { code: 400, message: problem } }, 400);
+        const value = structuredClone(body.value);
+        if (value.snmp?.authentication?.authPassword === HIDDEN) value.snmp.authentication.authPassword = config.value.snmp.authentication.authPassword;
+        config.value = value;
+        return ok({ code: 200, objectId: config.objectId });
+      }
+      if (method === "DELETE") {
+        e.extensionConfigs.splice(e.extensionConfigs.indexOf(config), 1);
+        return ok(undefined, 204);
+      }
+    }
     const version = versions.find((x) => x.version === decodeURIComponent(second ?? ""));
     if (version && !third && method === "GET") {
       // Like Dynatrace, Accept: application/octet-stream downloads the zip; anything else is JSON.
       if (accept === "application/octet-stream") return { status: 200, body: EMPTY_ZIP, type: "application/octet-stream" };
-      return ok({ ...version, fileHash: "0".repeat(64), minDynatraceVersion: "1.330", featureSets: [] });
+      return ok({ ...version, fileHash: "0".repeat(64), minDynatraceVersion: "1.330", featureSets: featureSetsOf(version) });
     }
+    if (version && third === "schema" && !fourth && method === "GET") return ok(name === SNMP ? SNMP_SCHEMA : { properties: {}, types: {} });
     if (version && !third && method === "DELETE") { e.extensions.splice(e.extensions.indexOf(version), 1); return ok(version); }
   }
   if (method === "GET" && path === "/api/v2/auditlogs") return ok(page(e.settings.slice(0, 8).map((s, i) => ({ logId: `log-${i}`, eventType: i % 3 ? "UPDATE" : "CREATE", category: "CONFIG", entityId: s.schemaId, user: "ops@example.com", timestamp: now - i * 3 * HOUR, success: true })), "auditLogs", url));

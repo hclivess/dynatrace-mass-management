@@ -4,6 +4,7 @@ import { Dql } from "./Dql";
 import { Workflows } from "./Workflows";
 import { Entities } from "./Entities";
 import { Events } from "./Events";
+import { ExtensionConfigs, ExtensionVersions } from "./ExtensionConfigs";
 import { Hosts } from "./Hosts";
 import { ActiveGates, Extensions, NetworkZones } from "./Infrastructure";
 import { Synthetic } from "./Synthetic";
@@ -30,6 +31,7 @@ export interface PageDef {
 
 export const PAGES: PageDef[] = [
   { path: "/", icon: "overview", label: "All environments", group: "Overview", component: Overview, global: true },
+  { path: "/extension-versions", icon: "extensions", label: "Extension versions", group: "Overview", component: ExtensionVersions, global: true },
   { path: "/hosts", icon: "hosts", label: "Hosts", group: "Infrastructure", component: Hosts, scopes: ["entities.read"] },
   { path: "/activegates", icon: "activegates", label: "ActiveGates", group: "Infrastructure", component: ActiveGates, scopes: ["activeGates.read"] },
   { path: "/network-zones", icon: "network", label: "Network zones", group: "Infrastructure", component: NetworkZones, scopes: ["networkZones.read"] },
@@ -47,6 +49,7 @@ export const PAGES: PageDef[] = [
   { path: "/dashboards", icon: "dashboards", label: "Dashboards", group: "Configuration", component: Dashboards, scopes: ["ReadConfig"] },
   { path: "/request-naming", icon: "naming", label: "Request naming", group: "Configuration", component: RequestNaming, scopes: ["ReadConfig"] },
   { path: "/extensions", icon: "extensions", label: "Extensions", group: "Configuration", component: Extensions, scopes: ["extensions.read"] },
+  { path: "/extension-configs", icon: "extensions", label: "Extension configurations", group: "Configuration", component: ExtensionConfigs, scopes: ["extensionConfigurations.read"] },
   { path: "/vulnerabilities", icon: "vulnerabilities", label: "Vulnerabilities", group: "Security", component: Vulnerabilities, scopes: ["securityProblems.read"] },
   { path: "/tokens", icon: "tokens", label: "API tokens", group: "Security", component: Tokens, scopes: ["apiTokens.read"] },
   { path: "/workflows", icon: "workflows", label: "Workflows", group: "Configuration", component: Workflows },
