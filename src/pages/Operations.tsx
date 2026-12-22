@@ -2,6 +2,7 @@ import { useState } from "preact/hooks";
 import { REQUIRED_SCOPES } from "../api/scopes";
 import type { ApiToken, AuditEntry, LogRecord, Release } from "../api/types";
 import { useCurrent } from "../store/state";
+import { planScopes } from "../api/tokenscopes";
 import { attempt } from "../api/outcomes";
 import { confirm, Dialog, notify, showResults, useBusy } from "../ui/feedback";
 import { useAsync } from "../ui/hooks";
@@ -100,6 +101,7 @@ export function Tokens() {
     } },
   ];
   const [expiring, setExpiring] = useState(false);
+  const [scoping, setScoping] = useState<ApiToken[] | null>(null);
   return (
     <>
       <PageHead title="API tokens" reload={state.reload} loading={state.loading}>
@@ -111,9 +113,16 @@ export function Tokens() {
         {(rows) => (
           <Table name="api-tokens" rows={expiring ? rows.filter((t) => { const d = daysLeft(t.expirationDate); return d !== null && d <= 30; }) : rows} columns={columns} rowKey={(t) => t.id} selectable
             bulk={(selected, clear) => (<>
-              <button type="button" disabled={busy} onClick={() => run(async () => {
+              <button type="button" disabled={busy} onClick={() => setScoping(selected)}>Change scopes…</button>
+              <button type="button" disabled={busy || selected.every((t) => t.enabled)} onClick={() => run(async () => {
+                const targets = selected.filter((t) => !t.enabled);
+                if (!(await confirm({ title: `Enable ${targets.length} token(s)?`, body: <p>Whoever has them can use them again.</p>, preview: targets.map((t) => ({ name: t.name, change: "disabled → enabled" })), action: "Enable" }))) return;
+                showResults("Tokens enabled", await attempt(targets, (t) => t.name, (t) => client.setTokenEnabled(t.id, true)));
+                clear();
+                state.reload();
+              })}>Enable</button>
+              <button type="button" disabled={busy || !selected.some((t) => t.enabled)} onClick={() => run(async () => {
                 const targets = selected.filter((t) => t.enabled);
-                if (!targets.length) return notify("All selected tokens are already disabled.");
                 if (!(await confirm({ title: `Disable ${targets.length} token(s)?`, body: <p>Anything using them stops working until they are enabled again.</p>, preview: targets.map((t) => ({ name: t.name, change: "enabled → disabled" })), action: "Disable", danger: true }))) return;
                 showResults("Tokens disabled", await attempt(targets, (t) => t.name, (t) => client.setTokenEnabled(t.id, false)));
                 clear();
@@ -129,7 +138,64 @@ export function Tokens() {
         )}
       </Async>
       {creating && <CreateToken onClose={() => setCreating(false)} onCreated={state.reload} />}
+      {scoping && <ScopesDialog tokens={scoping} onClose={() => setScoping(null)} onDone={state.reload} />}
     </>
+  );
+}
+
+/** Adds scopes to, or removes them from, many tokens at once; the secret stays the same. */
+function ScopesDialog(props: { tokens: ApiToken[]; onClose: () => void; onDone: () => void }) {
+  const { client } = useCurrent()!;
+  const [mode, setMode] = useState<"add" | "remove">("add");
+  const [chosen, setChosen] = useState<Set<string>>(new Set());
+  const [other, setOther] = useState("");
+  const [busy, run] = useBusy();
+  const holders = (scope: string) => props.tokens.filter((t) => t.scopes?.includes(scope)).length;
+  const present = [...new Set(props.tokens.flatMap((t) => t.scopes ?? []))];
+  const offered = (mode === "remove" ? present : [...new Set([...REQUIRED_SCOPES.map((s) => s.scope), ...present])].filter((s) => holders(s) < props.tokens.length)).sort();
+  const scopes = [...new Set([...offered.filter((s) => chosen.has(s)), ...(mode === "add" ? other.split(/[\s,;]+/).filter(Boolean) : [])])];
+  const go = () =>
+    run(async () => {
+      // The write replaces the whole list, so it starts from the scopes as they are now.
+      const ids = new Set(props.tokens.map((t) => t.id));
+      const plan = planScopes((await client.listTokens()).filter((t) => ids.has(t.id)), mode, scopes);
+      const targets = plan.filter((p) => p.next);
+      if (!targets.length) return notify(`Nothing to change: ${plan[0]?.note ?? "the tokens are gone"}.`, "error");
+      const skipped = plan.filter((p) => !p.next);
+      if (!(await confirm({
+        title: `Change the scopes of ${targets.length} token(s)?`,
+        body: <p>{mode === "add" ? "Whoever has these tokens gets the new permissions at once." : "Anything that needs a removed scope stops working at once."}{skipped.length > 0 && ` Left alone: ${skipped.map((p) => `${p.token.name} (${p.note})`).join(", ")}.`}</p>,
+        preview: targets.map((p) => ({ name: p.token.name, change: p.note })),
+        action: "Change",
+        danger: mode === "remove",
+      }))) return;
+      const outcomes = await attempt(targets, (p) => p.token.name, (p) => client.setTokenScopes(p.token.id, p.next!));
+      props.onClose();
+      showResults("Token scopes changed", outcomes);
+      props.onDone();
+    });
+  return (
+    <Dialog wide title={`Scopes of ${props.tokens.length} token(s)`} onClose={props.onClose}>
+      <label class="field"><span>Change</span>
+        <select value={mode} onChange={(e) => { setMode(e.currentTarget.value as typeof mode); setChosen(new Set()); }}>
+          <option value="add">Add scopes</option>
+          <option value="remove">Remove scopes</option>
+        </select>
+      </label>
+      <div class="field"><span>Scopes, with how many of the selected tokens have each</span>
+        <div style={{ columns: 2 }}>{offered.map((s) => (
+          <label key={s} class="row" style={{ breakInside: "avoid" }}>
+            <input type="checkbox" checked={chosen.has(s)} onChange={() => { const n = new Set(chosen); if (n.has(s)) n.delete(s); else n.add(s); setChosen(n); }} />
+            <code>{s}</code> <span class="muted">{holders(s)}/{props.tokens.length}</span>
+          </label>
+        ))}</div>
+      </div>
+      {mode === "add" && <label class="field"><span>Other scopes (as the API names them, separated by spaces)</span><input value={other} placeholder="metrics.ingest" onInput={(e) => setOther(e.currentTarget.value)} /></label>}
+      <div class="actions">
+        <button type="button" onClick={props.onClose}>Cancel</button>
+        <button type="button" class="primary" disabled={busy || !scopes.length} onClick={go}>Review…</button>
+      </div>
+    </Dialog>
   );
 }
 

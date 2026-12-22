@@ -24,13 +24,13 @@ Try it without a Dynatrace account:
    - add or remove tags on any entity selector;
    - turn process group availability alerting on or off for many process groups at once;
    - change one field on many Settings 2.0 objects (a delay in every alerting profile's rules, a name prefix, a flag), set to a value or by find and replace;
-   - put selected hosts into a maintenance window; end, extend, enable, disable or delete maintenance windows, and clear out the expired ones;
+   - put selected hosts into a maintenance window; end, extend, enable, disable or delete maintenance windows, and clear out the expired ones; list every entity in maintenance now or later, or look up a pasted list;
    - enable or disable synthetic monitors, change how often they run, add or remove their tags and locations, turn their outage alerting on or off;
    - move Extensions 2.0 monitoring configurations to another version or another ActiveGate group;
    - give dashboards a new owner;
-   - close problems (and export up to 90 days of them), mute vulnerabilities, revoke API tokens.
+   - close problems (and export up to 90 days of them), mute vulnerabilities, enable, disable or delete API tokens and change their scopes.
 3. **Copy configuration between environments.** Pick any Settings 2.0 schema (auto-tags, maintenance windows, management zones, alerting profiles, notifications, metric events, …), select objects, choose target environments. Each target validates first, existing names are skipped, and failures are reported per object.
-4. **Export everything.** Every table exports to CSV or JSON; settings, dashboards and request naming rules export and import as JSON; Extensions 2.0 zips download exactly as uploaded (signature included) and upload after Dynatrace validates them.
+4. **Export everything.** Every table exports to CSV or JSON; all Settings 2.0 objects of an environment back up to one file and restore from it; settings, dashboards and request naming rules export and import as JSON; Extensions 2.0 zips download exactly as uploaded (signature included) and upload after Dynatrace validates them.
 5. **See before, check after.** Every change shows a preview of what it will touch and asks first. Afterwards a result window lists what the API answered for each object, with the raw responses to read or download.
 6. **Find anything.** Press Ctrl+K (⌘K) or `/` and type what you want to do ("monitoring mode", "csv", "maintenance"); search covers pages, actions, settings types and DQL queries.
 7. **Workflows.** List the AutomationEngine workflows of an environment with their last run; run them, activate or deactivate them, export and import them as JSON, copy them to other environments (existing titles skipped, copies arrive deactivated) or move them to the trash. Below, the executions of a time range, with state, duration and the reason a run failed; running ones can be cancelled. Needs the local proxy (see [Platform APIs](#platform-apis)) and a platform token with `automation:workflows:read`, `automation:workflows:write` and `automation:workflows:run`.
@@ -43,7 +43,7 @@ All requests go **directly from your browser to Dynatrace**. There is no DMM ser
 
 - **Hosted:** <https://hclivess.github.io/dynatrace-mass-management/>
 - **One file, offline:** download `dmm-<version>.html` from the [latest release](https://github.com/hclivess/dynatrace-mass-management/releases/latest) and double-click it. That file is the whole app.
-- **Offline / self-hosted:** download `dynatrace-mass-management-<version>-web.zip` from the [latest release](https://github.com/hclivess/dynatrace-mass-management/releases/latest), unzip, and **double-click `index.html`**. The whole app is that one file (about 190 KB): copy it anywhere, mail it, put it on a share or a web server. The release zip has no demo token in it; bring your own token, or use the sample data.
+- **Offline / self-hosted:** download `dynatrace-mass-management-<version>-web.zip` from the [latest release](https://github.com/hclivess/dynatrace-mass-management/releases/latest), unzip, and **double-click `index.html`**. The whole app is that one file (under 1 MB): copy it anywhere, mail it, put it on a share or a web server. The release zip has no demo token in it; bring your own token, or use the sample data.
 - **From source:** `npm ci && npm run dev`
 
 Then **Environments → Add environment**: the tenant ID or any URL you copy from Dynatrace, and a token.
@@ -148,6 +148,26 @@ The hosted site's "Try it live" uses a read-only Playground token stored as the 
 `npm run mock` starts the mock on <http://localhost:8787/e/production> (also `staging`, `development`; token `dt0c01.MOCK…`). Its `/platform/…` paths refuse cross-site browser requests like the real platform domain and take `dt0s16.MOCK…` as Bearer. All its data is invented.
 
 Every push runs the tests on Linux, Windows and macOS and the end-to-end self-test. A push to `main` then deploys GitHub Pages; a tag `v*` attaches the zipped site with its `.sha256` to the GitHub release. The version lives only in `package.json`.
+
+## Changes in 2.10.0
+
+Requests from the Dynatrace Community forum.
+
+- **Entities in maintenance**: on the Maintenance windows page, *Entities in maintenance…* lists every entity covered by a window that is running or still to come, with the windows and their schedules. Paste names or IDs to check only those; the ones no window covers are named. Exports to CSV.
+- **Back up and restore all settings**: on the Settings page, *Back up all settings* saves every Settings 2.0 object the token can read to one file and names the schemas it could not read. *Restore backup…* compares the file with the environment, shows what changed or is missing, and writes back only what you select. It deletes nothing.
+  - Not in the backup: classic dashboards and synthetic monitors (they have their own export), users and permissions, and data on the platform such as documents and workflows.
+  - Objects created again get new IDs. Objects holding a secret that Dynatrace hides are listed but have to be restored by hand.
+- **Scopes of existing API tokens**: select tokens, then *Change scopes…* to add or remove scopes on all of them; the tokens themselves stay the same. Disabled tokens can be enabled again. Classic tokens only.
+- **Copy settings to more scopes**: *Copy to scope…* also takes Kubernetes clusters, Kubernetes namespaces and process groups, for example for OneAgent features. Dynatrace does not offer OneAgent features per host group.
+- **Extension versions** shows how many configurations run on each version.
+
+Fixed:
+
+- Requests share one limit per environment, and a request waiting its turn no longer runs into its timeout.
+- Copying settings that allow one object per scope to another environment keeps the target's object unless you turn off *Skip objects whose name already exists*.
+- *Edit field…* no longer keeps *Replace text* after switching to a field that is not text.
+- When Dynatrace rejects every object of a copy, or a new process group availability setting, its reason is shown for each one.
+- Problems and Events say when the list stops at 5,000 rows, and buttons that would change nothing are disabled.
 
 ## Changes in 2.9.0
 

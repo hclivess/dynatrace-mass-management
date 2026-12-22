@@ -1,6 +1,6 @@
 import { useState } from "preact/hooks";
 import {
-  describeSchedule, describeScope, endedNow, epochToZoned, extended, filterSelector, MAINTENANCE_SCHEMA, oneOffWindow, SUPPRESSIONS, windowState,
+  byEntity, describeSchedule, describeScope, endedNow, epochToZoned, extended, filterSelector, lookUp, MAINTENANCE_SCHEMA, oneOffWindow, SUPPRESSIONS, windowState,
   type MaintenanceValue, type WindowState,
 } from "../api/maintenance";
 import { attempt, settingsOutcomes, settingsResults } from "../api/outcomes";
@@ -18,6 +18,8 @@ interface Row {
   state: WindowState;
   schedule: string;
   scope: string;
+  /** Names of the entities the filters point at, shared by all rows. */
+  names: Map<string, string>;
 }
 
 const STATE_BADGE: Record<WindowState, "ok" | "bad" | "warn" | undefined> = { active: "warn", upcoming: "ok", expired: undefined, disabled: "bad" };
@@ -42,13 +44,14 @@ export function Maintenance() {
     const now = Date.now();
     return objects.map((object, i) => {
       const value = values[i]!;
-      return { object, value, name: value.generalProperties?.name ?? object.summary ?? object.objectId, state: windowState(value, now), schedule: describeSchedule(value), scope: describeScope(value, names) };
+      return { object, value, name: value.generalProperties?.name ?? object.summary ?? object.objectId, state: windowState(value, now), schedule: describeSchedule(value), scope: describeScope(value, names), names };
     });
   }, [client]);
   const [busy, run] = useBusy();
   const [show, setShow] = useState<WindowState | "">("");
   const [viewing, setViewing] = useState<Row | null>(null);
   const [creating, setCreating] = useState(false);
+  const [listing, setListing] = useState(false);
 
   const update = (title: string, rows: Row[], change: string, next: (r: Row) => MaintenanceValue | null, done?: () => void, danger = false) =>
     run(async () => {
@@ -87,6 +90,7 @@ export function Maintenance() {
             Delete {state.data!.filter((r) => r.state === "expired").length} expired…
           </button>
         )}
+        <button type="button" disabled={!state.data} onClick={() => setListing(true)}>Entities in maintenance…</button>
         <button type="button" class="primary" onClick={() => setCreating(true)}>New window…</button>
       </PageHead>
       <Async state={state} what="Loading maintenance windows">
@@ -104,8 +108,8 @@ export function Maintenance() {
                 { key: "type", label: "Type", value: (r) => r.value.generalProperties?.maintenanceType ?? "", render: (r) => humanize(r.value.generalProperties?.maintenanceType) },
               ]}
               bulk={(selected, clear) => (<>
-                <button type="button" disabled={busy} onClick={() => update("Enable", selected.filter((r) => r.value.enabled === false), "disabled → enabled", (r) => ({ ...r.value, enabled: true }), clear)}>Enable</button>
-                <button type="button" disabled={busy} onClick={() => update("Disable", selected.filter((r) => r.value.enabled !== false), "enabled → disabled", (r) => ({ ...r.value, enabled: false }), clear, true)}>Disable</button>
+                <button type="button" disabled={busy || !selected.some((r) => r.value.enabled === false)} onClick={() => update("Enable", selected.filter((r) => r.value.enabled === false), "disabled → enabled", (r) => ({ ...r.value, enabled: true }), clear)}>Enable</button>
+                <button type="button" disabled={busy || !selected.some((r) => r.value.enabled !== false)} onClick={() => update("Disable", selected.filter((r) => r.value.enabled !== false), "enabled → disabled", (r) => ({ ...r.value, enabled: false }), clear, true)}>Disable</button>
                 <button type="button" disabled={busy} onClick={() => update("End now", selected, "ends now", (r) => endedNow(r.value), clear)}>End now</button>
                 <button type="button" disabled={busy} onClick={() => extend(selected, clear)}>Extend…</button>
                 <button type="button" disabled={busy} onClick={() => download(`maintenance-windows-${selected.length}.json`, JSON.stringify(selected.map((r) => r.object), null, 2))}>Export</button>
@@ -115,6 +119,7 @@ export function Maintenance() {
         }}
       </Async>
       {viewing && <CoverageDialog row={viewing} onClose={() => setViewing(null)} />}
+      {listing && state.data && <EntitiesDialog rows={state.data} onClose={() => setListing(false)} />}
       {creating && <NewWindowDialog onClose={() => setCreating(false)} onDone={state.reload} />}
     </>
   );
@@ -152,6 +157,71 @@ function CoverageDialog({ row, onClose }: { row: Row; onClose: () => void }) {
         </Async>
       )}
       <details><summary>Settings object</summary><JsonView value={row.object} /></details>
+    </Dialog>
+  );
+}
+
+/** The question turned around: which entities are in maintenance now or later, and by which windows. */
+function EntitiesDialog({ rows, onClose }: { rows: Row[]; onClose: () => void }) {
+  const { client } = useCurrent()!;
+  const [show, setShow] = useState<"" | "active" | "upcoming">("");
+  const [wanted, setWanted] = useState("");
+  const relevant = rows.filter((r) => r.state === "active" || r.state === "upcoming");
+  const everywhere = relevant.filter((r) => !r.value.filters?.length);
+  const state = useAsync(async (signal) => {
+    const problems: string[] = [];
+    // Windows often share a filter; each selector is asked once.
+    const asked = new Map<string, Promise<Entity[]>>();
+    const windows = await Promise.all(relevant.map(async (r) => {
+      const lists = await Promise.all((r.value.filters ?? []).map(async (f): Promise<{ entityId: string; displayName: string }[]> => {
+        // A filter on one entity alone needs no request; its name is known from the page.
+        if (f.entityId && !f.entityTags?.length && !f.managementZones?.length) return [{ entityId: f.entityId, displayName: r.names.get(f.entityId) ?? f.entityId }];
+        const selector = filterSelector(f);
+        if (!selector) return [];
+        if (!asked.has(selector)) asked.set(selector, client.entities(selector, "", "now-72h", signal));
+        return asked.get(selector)!.catch((e: Error) => { problems.push(`${r.name}: ${e.message}`); return []; });
+      }));
+      return { name: r.name, state: r.state, schedule: r.schedule, entities: lists.flat() };
+    }));
+    return { windows, problems };
+  }, [rows]);
+  return (
+    <Dialog wide title="Entities in maintenance" onClose={onClose}>
+      <p class="muted">Entities covered by windows that are running now or still to come. Filters by tag, type or zone are resolved to what they match today.</p>
+      {everywhere.length > 0 && (
+        <div class="notice warn">Covering the whole environment, so every entity: {everywhere.map((r) => `${r.name} (${r.state}, ${r.schedule})`).join("; ")}</div>
+      )}
+      <Async state={state} what="Resolving what the windows cover">
+        {({ windows, problems }) => {
+          const all = byEntity(show ? windows.filter((w) => w.state === show) : windows);
+          const { found, missing } = lookUp(all, wanted);
+          return (
+            <>
+              {problems.length > 0 && <div class="notice warn">Some filters could not be resolved, so the list is incomplete: {problems.join("; ")}</div>}
+              <div class="row" style={{ gap: "0.8rem", alignItems: "start" }}>
+                <label class="field"><span>Windows</span>
+                  <select value={show} onChange={(e) => setShow(e.currentTarget.value as typeof show)}>
+                    <option value="">Active and upcoming</option>
+                    <option value="active">Active now</option>
+                    <option value="upcoming">Upcoming</option>
+                  </select>
+                </label>
+                <label class="field" style={{ flex: 1 }}><span>Only these (names or IDs, one per line; empty for all)</span>
+                  <textarea rows={2} style={{ minHeight: 0, height: "4.5rem" }} value={wanted} onInput={(e) => setWanted(e.currentTarget.value)} />
+                </label>
+              </div>
+              {missing.length > 0 && <p role="status">Not covered by name, tag, type or zone: {missing.join(", ")}</p>}
+              <Table name="entities-in-maintenance" rows={wanted.trim() ? found : all} rowKey={(r) => r.id} empty="No entities."
+                columns={[
+                  { key: "name", label: "Entity", value: (r) => r.name },
+                  { key: "id", label: "ID", value: (r) => r.id, render: (r) => <code>{r.id}</code> },
+                  { key: "state", label: "State", value: (r) => r.state, render: (r) => <Badge kind={STATE_BADGE[r.state]}>{r.state === "active" ? "In maintenance" : "Upcoming"}</Badge> },
+                  { key: "windows", label: "Windows", wrap: true, value: (r) => r.windows.map((w) => `${w.name} (${w.state}): ${w.schedule}`).join("; ") },
+                ]} />
+            </>
+          );
+        }}
+      </Async>
     </Dialog>
   );
 }

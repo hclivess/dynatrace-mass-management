@@ -1,7 +1,8 @@
 import { useState } from "preact/hooks";
 import type { Dynatrace } from "../api/dynatrace";
+import { limiter } from "../api/limiter";
 import {
-  compareVersions, configEnabled, configFeatureSets, configName, configVersion, groupOf, limiter, moveConfig, newestVersion, secretFields, withSecrets, withVersion,
+  compareVersions, configEnabled, configFeatureSets, configName, configVersion, groupOf, moveConfig, newestVersion, secretFields, withSecrets, withVersion,
   type ExtensionConfig, type SecretField,
 } from "../api/extensions";
 import { attempt } from "../api/outcomes";
@@ -126,11 +127,18 @@ function behind(cell: VersionCell, newest: string | null): string {
   return older ? `${older} of ${configs.length} configurations older` : "";
 }
 
+/** "2.1.0: 4, 2.0.4: 1", the configurations counted by version, newest first. */
+function countsByVersion(cell: VersionCell): string {
+  const counts = new Map<string, number>();
+  for (const v of cell.configs ?? []) counts.set(v || "unknown", (counts.get(v || "unknown") ?? 0) + 1);
+  return [...counts].sort(([a], [b]) => compareVersions(b, a)).map(([v, n]) => `${v}: ${n}`).join(", ");
+}
+
 function cellText(cell: Cell | "loading" | undefined, newest: string | null): string {
   if (cell === "loading") return "";
   if (!cell) return "not installed";
   if ("error" in cell) return "n/a";
-  return [cell.active ?? "not enabled", behind(cell, newest)].filter(Boolean).join(", ");
+  return [cell.active ?? "not enabled", behind(cell, newest), countsByVersion(cell) && `configurations ${countsByVersion(cell)}`].filter(Boolean).join(", ");
 }
 
 function VersionCellView(props: { cell: Cell | "loading" | undefined; newest: string | null; open: () => void; label: string }) {
@@ -145,7 +153,12 @@ function VersionCellView(props: { cell: Cell | "loading" | undefined; newest: st
       <button type="button" class="link" aria-label={`Configurations of ${props.label}`} onClick={props.open}>
         {cell.active === null ? <Badge>not enabled</Badge> : <Badge kind={old ? "warn" : "ok"}>{cell.active}</Badge>}
       </button>
-      {cell.configs === null ? <div class="muted" title={cell.why}>configurations n/a</div> : older && <div class="muted">{older}</div>}
+      {cell.configs === null ? <div class="muted" title={cell.why}>configurations n/a</div> : (
+        <>
+          {older && <div class="muted">{older}</div>}
+          {cell.configs.length > 0 && <div class="muted" title="Configurations by version">{countsByVersion(cell)}</div>}
+        </>
+      )}
     </>
   );
 }

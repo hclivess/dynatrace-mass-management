@@ -3,6 +3,8 @@
  * Dynatrace's rate-limit headers honoured, and errors turned into sentences a person can act on.
  */
 
+import { limiter } from "./limiter";
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -43,6 +45,16 @@ const TIMEOUT_MS = 30_000;
 const MAX_RETRIES = 3;
 /** Never let a runaway pagination loop download a whole tenant. */
 export const MAX_PAGES = 200;
+/** Requests under way at once per host. The rest wait here, where their timeout has not started yet. */
+const PARALLEL = 6;
+const limits = new Map<string, ReturnType<typeof limiter>>();
+
+/** Shared by host, not by `Http`: platform calls make a new `Http` each time. */
+function limitFor(host: string): ReturnType<typeof limiter> {
+  let limit = limits.get(host);
+  if (!limit) limits.set(host, (limit = limiter(PARALLEL)));
+  return limit;
+}
 
 export class Http {
   constructor(
@@ -98,6 +110,12 @@ export class Http {
     if (this.readOnly && method !== "GET" && !path.endsWith("/apiTokens/lookup")) {
       throw new ApiError("This is the public read-only demo, so changes are switched off. Add your own environment to make changes.", 0);
     }
+    // A rate-limited call keeps its place while it waits, so the queue slows down with it.
+    return limitFor(new URL(url).host)(() => this.sendNow(url, method, options));
+  }
+
+  private async sendNow(url: string, method: string, options: RequestOptions): Promise<Response> {
+    options.signal?.throwIfAborted();
     for (let attempt = 0; ; attempt++) {
       const timeout = AbortSignal.timeout(TIMEOUT_MS);
       const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
@@ -159,8 +177,8 @@ export class Http {
       const chunk = page[itemsKey];
       if (Array.isArray(chunk)) items.push(...(chunk as T[]));
       const next = page.nextPageKey;
-      if (typeof next !== "string" || !next || n >= MAX_PAGES) break;
-      if (items.length >= limit) return { items: items.slice(0, limit), totalCount, truncated: true };
+      if (typeof next !== "string" || !next) break;
+      if (items.length >= limit || n >= MAX_PAGES) return { items: items.slice(0, limit), totalCount, truncated: true };
       page = await this.get<Record<string, unknown>>(path, { nextPageKey: next }, signal);
     }
     return { items, totalCount, truncated: false };

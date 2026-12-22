@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Dynatrace } from "../src/api/dynatrace";
 import { copyToScope, parseScopes } from "../src/api/scopecopy";
+import { ApiError } from "../src/api/http";
 import type { SettingsObject, SettingsWrite } from "../src/api/types";
 
 const HOST = "HOST-0123456789ABCDEF";
@@ -22,6 +23,7 @@ describe("parseScopes", () => {
   it("refuses another kind of ID and names it", () => {
     expect(() => parseScopes("HOST", "HOST_GROUP-0123456789ABCDEF")).toThrow(/"HOST_GROUP-0123456789ABCDEF" is not a host ID/);
     expect(() => parseScopes("HOST_GROUP", HOST)).toThrow(/not a host group ID/);
+    expect(() => parseScopes("KUBERNETES_CLUSTER", HOST)).toThrow(/not a Kubernetes cluster ID/);
     expect(() => parseScopes("HOST", "server01")).toThrow(/SERVER01/);
   });
 });
@@ -46,6 +48,20 @@ describe("copyToScope", () => {
   it("never overwrites or doubles a single-object schema", async () => {
     expect(await copyToScope(fake([object("x", "environment")], { multi: false }).client, [object("a")], "environment", false)).toMatchObject({ created: 0, skipped: 1 });
     expect(await copyToScope(fake([], { multi: false }).client, [object("a"), object("b")], "environment", false)).toMatchObject({ created: 1, skipped: 1 });
+  });
+  it("copies an environment object to another environment's own scope", async () => {
+    const { client } = fake([object("b", "environment")]);
+    expect(await copyToScope(client, [object("a", "environment"), object("b", "environment")], "environment", true, false)).toMatchObject({ created: 1, skipped: 1 });
+  });
+  it("overwrites another environment's single object only when existing ones are not skipped", async () => {
+    const there = [object("theirs", "environment")];
+    expect(await copyToScope(fake(there, { multi: false }).client, [object("ours", "environment")], "environment", true, false)).toMatchObject({ created: 0, skipped: 1 });
+    expect(await copyToScope(fake(there, { multi: false }).client, [object("ours", "environment")], "environment", false, false)).toMatchObject({ created: 1, skipped: 0 });
+  });
+  it("names each rejected object when Dynatrace fails the whole call", async () => {
+    const { client } = fake([]);
+    const rejected = { ...client, writeSettings: async (list: SettingsWrite[]) => { throw new ApiError("failed with 400", 400, list.map(() => ({ code: 400, error: { code: 400, message: "bad zone" } }))); } } as unknown as Dynatrace;
+    expect(await copyToScope(rejected, [object("a"), object("b")], "environment", true)).toMatchObject({ created: 0, failed: ["a: bad zone", "b: bad zone"] });
   });
   it("writes only valid objects and reports the others by name", async () => {
     const { client, write } = fake([], { invalid: "b" });

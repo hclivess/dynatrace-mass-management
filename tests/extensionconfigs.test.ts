@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { demoFetch } from "../src/api/demo";
 import { Dynatrace } from "../src/api/dynatrace";
-import { compareVersions, configVersion, createdId, groupOf, limiter, moveConfig, newestVersion, secretFields, withSecrets, withVersion } from "../src/api/extensions";
+import { compareVersions, configVersion, createdId, groupOf, moveConfig, newestVersion, secretFields, withSecrets, withVersion } from "../src/api/extensions";
+import { limiter } from "../src/api/limiter";
 import { ApiError } from "../src/api/http";
 
 const SNMP = "com.dynatrace.extension.snmp-generic";

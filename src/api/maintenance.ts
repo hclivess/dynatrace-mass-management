@@ -167,6 +167,44 @@ export function describeScope(value: MaintenanceValue, names: Map<string, string
     .join("; ");
 }
 
+export interface CoveredEntity {
+  id: string;
+  name: string;
+  /** "active" when any window over it is running now. */
+  state: WindowState;
+  windows: { name: string; state: WindowState; schedule: string }[];
+}
+
+/** The windows' entities turned around: one row per entity, with every window over it, running ones first. */
+export function byEntity(windows: { name: string; state: WindowState; schedule: string; entities: { entityId: string; displayName: string }[] }[]): CoveredEntity[] {
+  const rows = new Map<string, CoveredEntity>();
+  const ordered = [...windows].sort((a, b) => Number(b.state === "active") - Number(a.state === "active"));
+  for (const { name, state, schedule, entities } of ordered) {
+    for (const [id, displayName] of new Map(entities.map((e) => [e.entityId, e.displayName]))) {
+      const row = rows.get(id) ?? { id, name: displayName, state, windows: [] };
+      row.windows.push({ name, state, schedule });
+      rows.set(id, row);
+    }
+  }
+  return [...rows.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * Looks up pasted names or IDs (one per line, or split by commas or semicolons). A short host name
+ * also finds its full one ("shop-01" finds "shop-01.example.com").
+ */
+export function lookUp(rows: CoveredEntity[], text: string): { found: CoveredEntity[]; missing: string[] } {
+  const wanted = [...new Set(text.split(/[\n,;]+/).map((s) => s.trim()).filter(Boolean))];
+  const found = new Set<CoveredEntity>();
+  const missing = wanted.filter((entry) => {
+    const needle = entry.toLowerCase();
+    const hits = rows.filter((r) => r.id.toLowerCase() === needle || r.name.toLowerCase() === needle || r.name.toLowerCase().startsWith(`${needle}.`));
+    for (const hit of hits) found.add(hit);
+    return !hits.length;
+  });
+  return { found: rows.filter((r) => found.has(r)), missing };
+}
+
 /** The value with a one-off window cut short at `now`, for "End now". Null if it is not a running one-off window. */
 export function endedNow(value: MaintenanceValue, now = Date.now()): MaintenanceValue | null {
   if (value.schedule?.scheduleType !== "ONCE" || windowState(value, now) !== "active") return null;

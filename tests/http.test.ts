@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { ApiError, Http, retryDelay } from "../src/api/http";
+import { ApiError, Http, MAX_PAGES, retryDelay } from "../src/api/http";
 
 function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...headers } });
@@ -27,6 +27,34 @@ describe("Http", () => {
     expect(page.totalCount).toBe(3);
     const second = (fetchMock.mock.calls[1] as unknown as [string])[0];
     expect(second).toBe("https://t.live.dynatrace.com/api/v2/entities?nextPageKey=k1");
+  });
+
+  it("says when a list was cut, at its limit or after the last page it may read", async () => {
+    const endless = new Http("https://t.live.dynatrace.com", "x", (async () => json({ nextPageKey: "more", items: [1, 2] })) as unknown as typeof fetch);
+    expect(await endless.paginate("/x", "items", {}, undefined, 3)).toMatchObject({ items: [1, 2, 1], truncated: true });
+    const all = await endless.paginate("/x", "items");
+    expect(all.items).toHaveLength(MAX_PAGES * 2);
+    expect(all.truncated).toBe(true);
+  });
+
+  it("sends a few requests at a time per host, also from separate clients", async () => {
+    let running = 0;
+    let most = 0;
+    const slow = (async () => {
+      most = Math.max(most, ++running);
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      running--;
+      return json({ ok: true });
+    }) as unknown as typeof fetch;
+    await Promise.all(Array.from({ length: 30 }, () => new Http("https://busy.live.dynatrace.com", "x", slow).get("/x")));
+    expect(most).toBe(6);
+  });
+
+  it("does not send a request that was cancelled while it waited", async () => {
+    const fetchMock = vi.fn(async () => json({}));
+    const http = new Http("https://t.live.dynatrace.com", "x", fetchMock as unknown as typeof fetch);
+    await expect(http.get("/x", {}, AbortSignal.abort())).rejects.toMatchObject({ name: "AbortError" });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("retries after a 429", async () => {

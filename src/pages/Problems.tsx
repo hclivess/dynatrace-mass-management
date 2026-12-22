@@ -4,7 +4,7 @@ import { useCurrent } from "../store/state";
 import { attempt } from "../api/outcomes";
 import { confirm, showResults, useBusy } from "../ui/feedback";
 import { useAsync } from "../ui/hooks";
-import { Async, Badge, humanize, PageHead, RANGES, RangeSelect, time } from "../ui/Page";
+import { Async, Badge, humanize, ListLimit, PageHead, RANGES, RangeSelect, time } from "../ui/Page";
 import { Table, type Column } from "../ui/Table";
 
 export function Problems() {
@@ -49,7 +49,8 @@ export function Problems() {
         <RangeSelect value={from} onChange={setFrom} options={PROBLEM_RANGES} />
       </PageHead>
       <Async state={state} what="Loading problems">
-        {(problems) => (
+        {(problems) => (<>
+          <ListLimit rows={problems} />
           <Table
             name="problems"
             rows={problems}
@@ -57,13 +58,12 @@ export function Problems() {
             rowKey={(p) => p.problemId}
             selectable
             empty="No problems in this range."
-            bulk={(selected, clear) => (
-              <button type="button" disabled={busy} onClick={() => close(selected.filter((p) => p.status === "OPEN"), clear)}>
-                Close {selected.filter((p) => p.status === "OPEN").length} open
-              </button>
-            )}
+            bulk={(selected, clear) => {
+              const open = selected.filter((p) => p.status === "OPEN");
+              return <button type="button" disabled={busy || !open.length} onClick={() => close(open, clear)}>Close {open.length} open</button>;
+            }}
           />
-        )}
+        </>)}
       </Async>
     </>
   );

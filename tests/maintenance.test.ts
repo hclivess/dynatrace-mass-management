@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { oneOffWindow, describeSchedule, describeScope, endedNow, epochToZoned, extended, filterSelector, windowState, zonedToEpoch, type MaintenanceValue } from "../src/api/maintenance";
+import { byEntity, lookUp, oneOffWindow, describeSchedule, describeScope, endedNow, epochToZoned, extended, filterSelector, windowState, zonedToEpoch, type MaintenanceValue } from "../src/api/maintenance";
 
 const once = (start: string, end: string, zone = "Europe/Prague"): MaintenanceValue => ({
   enabled: true,
@@ -82,5 +82,22 @@ describe("new windows", () => {
     expect(v.schedule!.onceRecurrence).toEqual({ startTime: "2026-12-10T22:00:00", endTime: "2026-12-11T02:00:00", timeZone: "Europe/Prague" });
     expect(v.filters).toHaveLength(2);
     expect(v.generalProperties!.maintenanceType).toBe("PLANNED");
+  });
+});
+
+describe("byEntity and lookUp", () => {
+  const a = { entityId: "HOST-1", displayName: "shop-01.example.com" };
+  const b = { entityId: "HOST-2", displayName: "shop-02" };
+  const rows = byEntity([
+    { name: "Later", state: "upcoming", schedule: "s1", entities: [a, b] },
+    { name: "Now", state: "active", schedule: "s2", entities: [a, a] },
+  ]);
+  it("gives one row per entity, running windows first, each window once", () => {
+    expect(rows.map((r) => [r.name, r.state, r.windows.map((w) => w.name)])).toEqual([["shop-01.example.com", "active", ["Now", "Later"]], ["shop-02", "upcoming", ["Later"]]]);
+  });
+  it("finds short names, full names and IDs, and lists the rest", () => {
+    const result = lookUp(rows, "SHOP-01\nhost-2, shop-0;db-01\n");
+    expect(result.found.map((r) => r.id)).toEqual(["HOST-1", "HOST-2"]);
+    expect(result.missing).toEqual(["shop-0", "db-01"]);
   });
 });

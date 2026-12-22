@@ -1,4 +1,5 @@
 import type { ComponentChildren } from "preact";
+import { LIST_LIMIT } from "../api/dynatrace";
 import { ErrorBox, Loading } from "./feedback";
 import type { AsyncState } from "./hooks";
 
@@ -24,6 +25,12 @@ export function Async<T>(props: { state: AsyncState<T>; what?: string; children:
   if (error) return <ErrorBox error={error} onRetry={reload} />;
   if (data === undefined) return loading ? <Loading what={props.what} /> : null;
   return <>{props.children(data)}</>;
+}
+
+/** Says that a list was cut, so an export of it is not taken for the whole history. */
+export function ListLimit(props: { rows: unknown[] }) {
+  if (props.rows.length < LIST_LIMIT) return null;
+  return <div class="notice warn">Only the first {LIST_LIMIT.toLocaleString()} are loaded; there may be more. Pick a shorter range or a narrower filter to see the rest. An export holds only the rows loaded here.</div>;
 }
 
 /** RESOURCE_CONTENTION → "Resource contention", FULL_STACK → "Full stack". */

@@ -67,6 +67,11 @@ export class Dynatrace {
     return this.http.put(`/api/v2/apiTokens/${encodeURIComponent(id)}`, { enabled });
   }
 
+  /** Replaces the token's scopes: any existing scope missing from the list is removed. */
+  setTokenScopes(id: string, scopes: string[]): Promise<void> {
+    return this.http.put(`/api/v2/apiTokens/${encodeURIComponent(id)}`, { scopes });
+  }
+
   deleteToken(id: string): Promise<void> {
     return this.http.delete(`/api/v2/apiTokens/${encodeURIComponent(id)}`);
   }
@@ -112,7 +117,12 @@ export class Dynatrace {
   }
 
   async settings(schemaIds: string, scopes?: string, signal?: AbortSignal): Promise<T.SettingsObject[]> {
-    const page = await this.http.paginate<T.SettingsObject>(
+    return (await this.settingsPage(schemaIds, scopes, signal)).items;
+  }
+
+  /** Like `settings`, and says whether the list was cut at the page cap. */
+  settingsPage(schemaIds: string, scopes?: string, signal?: AbortSignal): Promise<{ items: T.SettingsObject[]; truncated: boolean }> {
+    return this.http.paginate<T.SettingsObject>(
       "/api/v2/settings/objects",
       "items",
       {
@@ -123,7 +133,6 @@ export class Dynatrace {
       },
       signal,
     );
-    return page.items;
   }
 
   /** Creates or updates many objects in one call; the result has one entry per object, in order. */

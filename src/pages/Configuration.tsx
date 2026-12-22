@@ -123,10 +123,10 @@ function OwnerDialog(props: { dashboards: DashboardStub[]; onClose: () => void; 
   const { client } = useCurrent()!;
   const [owner, setOwner] = useState("");
   const [busy, run] = useBusy();
+  const to = owner.trim();
+  const targets = props.dashboards.filter((d) => d.owner !== to);
   const go = () =>
     run(async () => {
-      const to = owner.trim();
-      const targets = props.dashboards.filter((d) => d.owner !== to);
       if (!(await confirm({ title: `Give ${targets.length} dashboard(s) to ${to}?`, body: <p>The new owner can edit, share and delete them. Sharing settings stay as they are.</p>, preview: targets.map((d) => ({ name: d.name, change: `${d.owner ?? "?"} → ${to}` })), action: "Change owner" }))) return;
       const outcomes = await attempt(targets, (d) => d.name, async (d) => {
         const full = await client.dashboard(d.id);
@@ -141,10 +141,11 @@ function OwnerDialog(props: { dashboards: DashboardStub[]; onClose: () => void; 
   return (
     <Dialog title={`Change owner of ${props.dashboards.length} dashboard(s)`} onClose={props.onClose}>
       <label class="field"><span>New owner (the user's login, usually an email)</span><input autoFocus value={owner} onInput={(e) => setOwner(e.currentTarget.value)} placeholder="new.owner@example.com" /></label>
+      {to && !targets.length && <div class="notice">{to} already owns all of them.</div>}
       <p class="muted">For people who left, or a team account that should own shared dashboards.</p>
       <div class="actions">
         <button type="button" onClick={props.onClose}>Cancel</button>
-        <button type="button" class="primary" disabled={busy || !owner.trim()} onClick={go}>Change owner…</button>
+        <button type="button" class="primary" disabled={busy || !to || !targets.length} onClick={go}>Change owner…</button>
       </div>
     </Dialog>
   );

@@ -301,6 +301,11 @@ test("changes one field on every selected alerting profile, also inside its rule
   await app.getByRole("button", { name: "Edit field…" }).click();
   await dialog.getByLabel("Field").selectOption("name");
   await dialog.getByLabel("Replace text").check();
+  // A field that is not text can still be set after that choice.
+  await dialog.getByLabel("Field").selectOption("severityRules[].delayInMinutes");
+  await dialog.getByLabel("New value").fill("20");
+  await expect(dialog.getByRole("button", { name: "Change 3 object(s)" })).toBeEnabled();
+  await dialog.getByLabel("Field").selectOption("name");
   await dialog.getByLabel("Find").fill("on-call");
   await dialog.getByLabel("Replace with").fill("pager");
   await expect(dialog.locator("tr", { hasText: "Night shift" })).toContainText("no change");
@@ -698,4 +703,78 @@ test("workflows without a platform token say what is missing", async ({ app }) =
   await withEnvironments(app, [{ ...ENVIRONMENTS[0]!, platformUrl: `${MOCK}/production` }]);
   await app.goto("/#/workflows");
   await expect(app.locator(".error-box").first()).toContainText("platform token");
+});
+
+test("lists which entities are in maintenance and looks up pasted names", async ({ app }) => {
+  await withEnvironments(app, [ENVIRONMENTS[1]!]);
+  await app.goto("/#/maintenance");
+  await app.getByRole("button", { name: "Entities in maintenance…" }).click();
+  const dialog = app.getByRole("dialog", { name: "Entities in maintenance" });
+  // Covered twice: by its ID, and by the monthly window's filter.
+  const twice = dialog.locator("tbody tr", { hasText: "search-staging-02" });
+  await expect(twice).toContainText("In maintenance");
+  await expect(twice).toContainText(/Database upgrade.*Patch Tuesday/);
+  await expect(dialog).toContainText("Covering the whole environment");
+  await expect(dialog).toContainText("Black Friday freeze");
+  await expect(dialog).not.toContainText("Storage migration");
+  await dialog.getByLabel(/Only these/).fill("search-staging-02\nno-such-host");
+  await expect(dialog.locator("tbody tr")).toHaveCount(1);
+  await expect(dialog.getByRole("status")).toHaveText(/no-such-host/);
+});
+
+test("backs up all settings and restores what was changed or deleted", async ({ app }) => {
+  await withEnvironments(app, [ENVIRONMENTS[2]!]);
+  await app.goto("/#/settings?schema=builtin:tags.auto-tagging");
+  const downloading = app.waitForEvent("download");
+  await app.getByRole("button", { name: "Back up all settings" }).click();
+  const file = await (await downloading).path();
+  const backup = JSON.parse(readFileSync(file, "utf8")) as { objects: { schemaId: string }[]; failed: unknown[] };
+  expect(new Set(backup.objects.map((o) => o.schemaId)).size).toBeGreaterThan(4);
+  expect(backup.failed).toEqual([]);
+
+  await app.locator("tbody tr", { hasText: "Kubernetes namespace" }).getByRole("checkbox").check();
+  await app.getByRole("button", { name: "Delete", exact: true }).click();
+  await app.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+  const deleted = app.getByRole("dialog", { name: "Objects deleted" });
+  await expect(deleted.getByRole("status")).toHaveText(/OK/);
+  await deleted.getByRole("button", { name: "Close" }).last().click();
+  await expect(app.locator("tbody tr", { hasText: "Kubernetes namespace" })).toHaveCount(0);
+
+  const choosing = app.waitForEvent("filechooser");
+  await app.getByRole("button", { name: "Restore backup…" }).click();
+  await (await choosing).setFiles({ name: "backup.json", mimeType: "application/json", buffer: readFileSync(file) });
+  const dialog = app.getByRole("dialog", { name: "Restore from backup" });
+  await expect(dialog.getByRole("status")).toContainText("0 changed, 1 missing");
+  await dialog.locator("tbody tr", { hasText: "Kubernetes namespace" }).getByRole("checkbox").check();
+  await dialog.getByRole("button", { name: "Restore…" }).click();
+  await app.getByRole("dialog", { name: /Restore 1 object/ }).getByRole("button", { name: "Restore", exact: true }).click();
+  const restored = app.getByRole("dialog", { name: "Objects restored" });
+  await expect(restored.getByRole("status")).toHaveText(/OK/);
+  await restored.getByRole("button", { name: "Close" }).last().click();
+  await expect(dialog.getByRole("status")).toContainText("0 changed, 0 missing");
+});
+
+test("adds a scope to a token, keeping the ones it has, and enables a disabled one", async ({ app }) => {
+  await withEnvironments(app, [ENVIRONMENTS[2]!]);
+  await app.goto("/#/tokens");
+  const row = app.locator("tbody tr", { hasText: "ci-pipeline" });
+  await row.getByRole("checkbox").check();
+  await expect(app.getByRole("button", { name: "Enable", exact: true })).toBeDisabled();
+  await app.getByRole("button", { name: "Change scopes…" }).click();
+  const dialog = app.getByRole("dialog", { name: "Scopes of 1 token(s)" });
+  await dialog.getByLabel(/events\.ingest/).check();
+  const sent = app.waitForRequest((r) => r.method() === "PUT" && r.url().includes("/apiTokens/"));
+  await dialog.getByRole("button", { name: "Review…" }).click();
+  await app.getByRole("dialog", { name: /Change the scopes of 1/ }).getByRole("button", { name: "Change", exact: true }).click();
+  expect((await sent).postDataJSON()).toEqual({ scopes: ["metrics.ingest", "events.ingest"] });
+  await app.getByRole("dialog", { name: "Token scopes changed" }).getByRole("button", { name: "Close" }).last().click();
+
+  await app.getByRole("button", { name: "Disable", exact: true }).click();
+  await app.getByRole("dialog").getByRole("button", { name: "Disable" }).click();
+  await app.getByRole("dialog", { name: "Tokens disabled" }).getByRole("button", { name: "Close" }).last().click();
+  await expect(row).toContainText("disabled");
+  await row.getByRole("checkbox").check();
+  await app.getByRole("button", { name: "Enable", exact: true }).click();
+  await app.getByRole("dialog").getByRole("button", { name: "Enable" }).click();
+  await expect(app.getByRole("dialog", { name: "Tokens enabled" }).getByRole("status")).toHaveText(/OK/);
 });

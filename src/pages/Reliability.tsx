@@ -116,7 +116,10 @@ export function Vulnerabilities() {
       <Async state={state} what="Loading vulnerabilities">
         {(rows) => (
           <Table name="vulnerabilities" rows={rows} columns={columns} rowKey={(p) => p.securityProblemId} selectable empty="No open vulnerabilities."
-            bulk={(selected) => <button type="button" onClick={() => setMuting(selected.filter((p) => !p.muted))}>Mute {selected.filter((p) => !p.muted).length}…</button>} />
+            bulk={(selected) => {
+              const open = selected.filter((p) => !p.muted);
+              return <button type="button" disabled={!open.length} onClick={() => setMuting(open)}>Mute {open.length}…</button>;
+            }} />
         )}
       </Async>
       {muting && <MuteDialog problems={muting} onClose={() => setMuting(null)} onDone={state.reload} />}

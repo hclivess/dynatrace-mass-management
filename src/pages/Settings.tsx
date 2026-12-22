@@ -1,12 +1,13 @@
 import { useMemo, useState } from "preact/hooks";
 import { fieldKind, fieldPaths, getAll, getPath, parseField, replaceText, show, updatePath, type FieldKind } from "../api/fieldedit";
 import { SCHEMA_PRESETS } from "../api/schemas";
-import { copyToScope, parseScopes, type ScopeCopyResult, type ScopeKind } from "../api/scopecopy";
+import { parseBackup, planRestore, readSchemas, restoreObject, type RestoreItem, type SettingsBackup } from "../api/backup";
+import { copyToScope, parseScopes, SCOPE_LABELS, scopeNoun, type ScopeCopyResult, type ScopeKind } from "../api/scopecopy";
 import type { SettingsObject, SettingsWrite } from "../api/types";
 import { clientFor, useAppState, useCurrent } from "../store/state";
 import type { Environment } from "../store/vault";
 import { attempt, settingsOutcomes, settingsResults } from "../api/outcomes";
-import { confirm, Dialog, download, JsonView, readFile, showResults, useBusy } from "../ui/feedback";
+import { confirm, Dialog, download, JsonView, notify, readFile, showResults, useBusy } from "../ui/feedback";
 import { navigate, useAsync, useRoute } from "../ui/hooks";
 import { Async, PageHead, time } from "../ui/Page";
 import { Table, type Column } from "../ui/Table";
@@ -16,14 +17,37 @@ import { Table, type Column } from "../ui/Table";
  * objects, delete them, and copy them to other environments — the mass part of DMM.
  */
 export function Settings() {
-  const { client } = useCurrent()!;
+  const { client, env } = useCurrent()!;
   const { params } = useRoute();
   const schemaId = params.get("schema") ?? SCHEMA_PRESETS[0]!.schemaId;
   const [viewing, setViewing] = useState<SettingsObject | null>(null);
   const [copying, setCopying] = useState<SettingsObject[] | null>(null);
   const [scoping, setScoping] = useState<SettingsObject[] | null>(null);
   const [editing, setEditing] = useState<SettingsObject[] | null>(null);
+  const [restoring, setRestoring] = useState<SettingsBackup | null>(null);
+  const [progress, setProgress] = useState("");
   const [busy, run] = useBusy();
+
+  const backUp = () =>
+    run(async () => {
+      try {
+        setProgress("Listing schemas…");
+        const ids = (await client.schemas()).map((s) => s.schemaId);
+        const read = await readSchemas(client, ids, (done, total) => setProgress(`Backing up ${done}/${total} schemas…`));
+        const backup: SettingsBackup = { kind: "dmm-settings-backup", version: 1, created: new Date().toISOString(), environment: env.name, ...read };
+        download(`settings-backup-${env.name.replace(/[^a-z0-9.-]+/gi, "_")}-${backup.created.slice(0, 10)}.json`, JSON.stringify(backup, null, 2));
+        if (read.failed.length) showResults("Backup saved, but some schemas are missing or incomplete", read.failed.map((f) => ({ name: f.schemaId, ok: false, detail: f.message })));
+        else notify(`Backed up ${read.objects.length} objects from ${ids.length} schemas.`);
+      } finally {
+        setProgress("");
+      }
+    });
+
+  const openBackup = () =>
+    run(async () => {
+      const text = await readFile();
+      if (text) setRestoring(parseBackup(text));
+    });
 
   const schemas = useAsync((signal) => client.schemas(signal), [client]);
   const objects = useAsync((signal) => client.settings(schemaId, undefined, signal), [client, schemaId]);
@@ -40,6 +64,7 @@ export function Settings() {
       const text = await readFile();
       if (!text) return;
       const parsed: unknown = JSON.parse(text);
+      if ((parsed as { kind?: unknown } | null)?.kind === "dmm-settings-backup") throw new Error("This is a backup of all settings. Use Restore backup…");
       const list = (Array.isArray(parsed) ? parsed : [parsed]) as Partial<SettingsWrite>[];
       const writes = list.map((o, i) => {
         if (!o || typeof o !== "object" || o.value === undefined) throw new Error(`Entry ${i + 1} has no "value".`);
@@ -72,6 +97,8 @@ export function Settings() {
   return (
     <>
       <PageHead title={preset?.label ?? "Settings"} reload={objects.reload} loading={objects.loading}>
+        <button type="button" disabled={busy} onClick={backUp}>{progress || "Back up all settings"}</button>
+        <button type="button" disabled={busy} onClick={openBackup}>Restore backup…</button>
         <button type="button" disabled={busy} onClick={importObjects}>Import JSON…</button>
       </PageHead>
       <div class="row" style={{ marginBottom: "0.8rem" }}>
@@ -110,6 +137,7 @@ export function Settings() {
       )}
       {scoping && <ScopeDialog objects={scoping} onClose={() => { setScoping(null); objects.reload(); }} />}
       {editing && <EditFieldDialog objects={editing} onClose={() => setEditing(null)} onDone={objects.reload} />}
+      {restoring && <RestoreDialog backup={restoring} onClose={() => { setRestoring(null); objects.reload(); }} />}
       {copying && <CopyDialog objects={copying} onClose={() => setCopying(null)} />}
     </>
   );
@@ -139,12 +167,7 @@ function SchemaPicker(props: { value: string; schemas: { id: string; name: strin
   );
 }
 
-interface CopyResult {
-  env: Environment;
-  created: number;
-  skipped: number;
-  failed: string[];
-}
+type CopyResult = ScopeCopyResult & { env: Environment };
 
 /**
  * Copies environment-scoped objects to other environments. Validates against each target first
@@ -167,38 +190,13 @@ function CopyDialog(props: { objects: SettingsObject[]; onClose: () => void }) {
       const into = targets.filter((e) => chosen.has(e.id)).map((e) => e.name).join(", ");
       if (!(await confirm({
         title: `Copy ${portable.length} object(s) to ${chosen.size} environment(s)?`,
-        body: <p>Dynatrace validates them first. The originals stay.{skipExisting && " Objects whose name already exists in a target are skipped."}</p>,
+        body: <p>Dynatrace validates them first. The originals stay.{skipExisting ? " Objects that already exist in a target are skipped: the same name, or a schema that allows only one object." : " Where a schema allows only one object, the copy overwrites the target's own."}</p>,
         preview: portable.map((o) => ({ name: stripHtml(o.summary) || o.objectId, change: `→ ${into}` })),
         action: "Copy",
       }))) return;
       setResults([]);
       for (const env of targets.filter((e) => chosen.has(e.id))) {
-        const result: CopyResult = { env, created: 0, skipped: 0, failed: [] };
-        try {
-          const client = clientFor(env);
-          const schemaIds = [...new Set(portable.map((o) => o.schemaId))].join(",");
-          const existing = skipExisting ? new Set((await client.settings(schemaIds)).map((o) => `${o.schemaId}\n${o.summary}`)) : new Set<string>();
-          const sources = portable.filter((o) => {
-            const dup = existing.has(`${o.schemaId}\n${o.summary}`);
-            if (dup) result.skipped++;
-            return !dup;
-          });
-          const writes = sources.map((o): SettingsWrite => ({ schemaId: o.schemaId, scope: "environment", value: o.value }));
-          if (writes.length) {
-            // Validate first; write only the objects the target accepts, and say why the rest failed.
-            const check = await client.writeSettings(writes, true);
-            const valid = writes.filter((_, i) => (check[i]?.code ?? 500) < 300);
-            check.forEach((r, i) => {
-              if (r.code >= 300) result.failed.push(`${stripHtml(sources[i]?.summary) || "object"}: ${r.error?.message ?? r.code}`);
-            });
-            if (valid.length) {
-              const written = await client.writeSettings(valid);
-              result.created = written.filter((r) => r.code < 300).length;
-            }
-          }
-        } catch (error) {
-          result.failed.push((error as Error).message);
-        }
+        const result = { env, ...(await copyToScope(clientFor(env), portable, "environment", skipExisting, false)) };
         setResults((r) => [...r, result]);
       }
     });
@@ -257,7 +255,59 @@ function CopyDialog(props: { objects: SettingsObject[]; onClose: () => void }) {
   );
 }
 
-const SCOPE_LABELS: Record<ScopeKind, string> = { environment: "Whole environment", HOST_GROUP: "Host groups", HOST: "Hosts" };
+/** Compares a backup with the environment and writes back the chosen differences. Deletes nothing. */
+function RestoreDialog({ backup, onClose }: { backup: SettingsBackup; onClose: () => void }) {
+  const { client, env } = useCurrent()!;
+  const [progress, setProgress] = useState("");
+  const [busy, run] = useBusy();
+  const state = useAsync(async (signal) => {
+    const now = await readSchemas(client, [...new Set(backup.objects.map((o) => o.schemaId))], (done, total) => setProgress(`${done}/${total} schemas`), signal);
+    // An object in a schema that cannot be read is unknown, not missing.
+    const unread = new Set(now.failed.map((f) => f.schemaId));
+    return { ...planRestore(backup.objects.filter((o) => !unread.has(o.schemaId)), now.objects), failed: now.failed };
+  }, [backup]);
+  const nameOf = (i: RestoreItem) => stripHtml(i.saved.summary) || objectName(i.saved.value, i.saved.schemaId);
+  const restore = (selected: RestoreItem[], clear: () => void) =>
+    run(async () => {
+      const targets = selected.filter((i) => !i.masked);
+      if (!(await confirm({
+        title: `Restore ${targets.length} object(s) in ${env.name}?`,
+        body: <p>Changed objects get their saved value back; missing ones are created again with a new ID, so settings that refer to the old ID need a look.</p>,
+        preview: targets.map((i) => ({ name: nameOf(i), change: i.current ? "back to the saved value" : `created in ${i.saved.scope}` })),
+        action: "Restore",
+        danger: true,
+      }))) return;
+      showResults("Objects restored", await attempt(targets, nameOf, (i) => restoreObject(client, i)));
+      clear();
+      state.reload();
+    });
+  return (
+    <Dialog wide title="Restore from backup" onClose={onClose}>
+      <p>
+        Backup of <strong>{backup.environment || "an unnamed environment"}</strong>{backup.created && ` from ${new Date(backup.created).toLocaleString()}`}, compared with <strong>{env.name}</strong>. Objects created since the backup are left alone.
+      </p>
+      {backup.environment !== env.name && <div class="notice warn">This backup comes from another environment. IDs of hosts, zones and profiles differ there, so objects that refer to them may fail or point nowhere.</div>}
+      {backup.failed.length > 0 && <div class="notice warn">The backup itself lacks or has only part of: {backup.failed.map((f) => f.schemaId).join(", ")}</div>}
+      <Async state={state} what={`Comparing ${progress}`}>
+        {({ items, unchanged, failed }) => (
+          <>
+            {failed.length > 0 && <div class="notice warn">Not compared, because {env.name} did not return them completely: {failed.map((f) => `${f.schemaId} (${f.message})`).join("; ")}</div>}
+            <p role="status">{unchanged} unchanged, {items.filter((i) => i.current).length} changed, {items.filter((i) => !i.current).length} missing.</p>
+            <Table name="restore" rows={items} rowKey={(i) => i.saved.objectId ?? JSON.stringify(i.saved)} selectable empty="Nothing differs from the backup."
+              columns={[
+                { key: "name", label: "Object", truncate: true, value: nameOf },
+                { key: "schema", label: "Schema", value: (i) => i.saved.schemaId },
+                { key: "scope", label: "Scope", value: (i) => i.saved.scope },
+                { key: "state", label: "Now", value: (i) => (i.current ? "changed" : "missing") },
+                { key: "note", label: "Note", wrap: true, value: (i) => (i.masked ? "holds a hidden secret; restore by hand" : "") },
+              ]}
+              bulk={(selected, clear) => <button type="button" class="primary" disabled={busy || selected.every((i) => i.masked)} onClick={() => restore(selected, clear)}>Restore…</button>} />
+          </>
+        )}
+      </Async>
+    </Dialog>
+  );
+}
 
 /** Copies objects to another scope of the same environment; the originals stay. */
 function ScopeDialog(props: { objects: SettingsObject[]; onClose: () => void }) {
@@ -272,7 +322,7 @@ function ScopeDialog(props: { objects: SettingsObject[]; onClose: () => void }) 
     run(async () => {
       const scopes = parseScopes(kind, ids);
       if (!scopes.length) throw new Error("Enter at least one ID.");
-      const where = kind === "environment" ? `the whole environment ${env.name}` : `${scopes.length} ${kind === "HOST" ? "host" : "host group"}(s) in ${env.name}`;
+      const where = kind === "environment" ? `the whole environment ${env.name}` : `${scopes.length} ${scopeNoun(kind)}(s) in ${env.name}`;
       if (!(await confirm({ title: `Copy ${props.objects.length} object(s) to ${where}?`, body: <p>Dynatrace validates them first. The originals stay.{skipExisting && " Objects that already exist there are skipped."}</p>, preview: props.objects.map((o) => ({ name: stripHtml(o.summary) || o.objectId, change: `→ ${scopes.join(", ")}` })), action: "Copy" }))) return;
       setResults([]);
       for (const scope of scopes) {
@@ -336,13 +386,15 @@ function EditFieldDialog(props: { objects: SettingsObject[]; onClose: () => void
   const { client } = useCurrent()!;
   const paths = useMemo(() => fieldPaths(props.objects.map((o) => o.value)), [props.objects]);
   const [path, setPathName] = useState(paths[0] ?? "");
-  const [mode, setMode] = useState<"set" | "replace">("set");
+  const [chosenMode, setMode] = useState<"set" | "replace">("set");
   const [text, setText] = useState("");
   const [find, setFind] = useState("");
   const [busy, run] = useBusy();
 
   const current = props.objects.map((o) => getPath(o.value, path));
   const kind: FieldKind = fieldKind(props.objects.flatMap((o) => getAll(o.value, path)));
+  // Only text can be searched; any other kind of field is set, whatever was chosen before.
+  const mode = kind === "string" ? chosenMode : "set";
   const holding = props.objects.filter((o) => getAll(o.value, path).some((v) => v !== undefined)).length;
 
   let error = "";

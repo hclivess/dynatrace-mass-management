@@ -244,6 +244,13 @@ function route(e, method, path, url, body, accept) {
   }
   if (method === "GET" && path === "/api/v2/apiTokens") return ok(page(e.tokens, "apiTokens", url));
 
+  if (method === "PUT" && path.startsWith("/api/v2/apiTokens/")) {
+    const token = e.tokens.find((t) => t.id === decodeURIComponent(path.split("/").pop()));
+    if (!token) return ok({ error: { code: 404, message: "Token not found" } }, 404);
+    for (const key of ["name", "enabled", "scopes"]) if (body[key] !== undefined) token[key] = body[key];
+    return ok(undefined, 204);
+  }
+
   if (method === "GET" && path === "/api/v2/entities") {
     const selector = url.searchParams.get("entitySelector") ?? "";
     const ids = selectorIds(selector);

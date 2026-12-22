@@ -1,7 +1,8 @@
 import { useState } from "preact/hooks";
 import type { Entity } from "../api/types";
 import { useCurrent } from "../store/state";
-import { attempt } from "../api/outcomes";
+import { ApiError } from "../api/http";
+import { attempt, settingsResults } from "../api/outcomes";
 import { PG_ALERTING, pgAlertingValue, planPgAlerting, type PgAlertingMode } from "../api/pgalerting";
 import { confirm, Dialog, JsonView, showResults, useBusy } from "../ui/feedback";
 import { useAsync } from "../ui/hooks";
@@ -152,8 +153,8 @@ function AvailabilityDialog(props: { groups: Entity[]; onClose: () => void }) {
         (p) => p.entity.displayName,
         async (p) => {
           if (p.existing) return client.updateSetting(p.existing.objectId, value, p.existing.schemaVersion);
-          const [r] = await client.writeSettings([{ schemaId: PG_ALERTING, scope: p.entity.entityId, value }]);
-          if (!r || r.code >= 300) throw new Error(r?.error?.message ?? `HTTP ${r?.code ?? "?"}`);
+          const [r] = await settingsResults(() => client.writeSettings([{ schemaId: PG_ALERTING, scope: p.entity.entityId, value }]));
+          if (!r || r.code >= 300) throw new ApiError(r?.error?.message ?? `HTTP ${r?.code ?? "?"}`, r?.code ?? 0, r);
           return r;
         },
         (_, p) => `${p.before} → ${p.after}`,

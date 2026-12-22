@@ -4,7 +4,7 @@ import { useCurrent } from "../store/state";
 import { attempt } from "../api/outcomes";
 import { confirm, Dialog, showResults, useBusy, type PreviewItem } from "../ui/feedback";
 import { useAsync } from "../ui/hooks";
-import { Async, PageHead, RangeSelect, time } from "../ui/Page";
+import { Async, ListLimit, PageHead, RangeSelect, time } from "../ui/Page";
 import { Table, type Column } from "../ui/Table";
 
 const INGEST_TYPES = ["CUSTOM_DEPLOYMENT", "CUSTOM_ANNOTATION", "CUSTOM_CONFIGURATION", "CUSTOM_INFO", "MARKED_FOR_TERMINATION", "AVAILABILITY_EVENT", "ERROR_EVENT", "PERFORMANCE_EVENT", "RESOURCE_CONTENTION_EVENT", "CUSTOM_ALERT"];
@@ -38,7 +38,7 @@ export function Events() {
         <button type="submit">Apply</button>
       </form>
       <Async state={state} what="Loading events">
-        {(events) => <Table name="events" rows={events} columns={columns} rowKey={(e) => e.eventId} empty="No events in this range." />}
+        {(events) => <><ListLimit rows={events} /><Table name="events" rows={events} columns={columns} rowKey={(e) => e.eventId} empty="No events in this range." /></>}
       </Async>
       {ingesting && <IngestDialog onClose={() => setIngesting(false)} onSent={state.reload} />}
     </>
