@@ -732,13 +732,16 @@ test("backs up all settings and restores what was changed or deleted", async ({ 
   expect(new Set(backup.objects.map((o) => o.schemaId)).size).toBeGreaterThan(4);
   expect(backup.failed).toEqual([]);
 
-  await app.locator("tbody tr", { hasText: "Kubernetes namespace" }).getByRole("checkbox").check();
+  // Earlier tests may have left a second rule with this name; only one is deleted.
+  const rows = app.locator("tbody tr", { hasText: "Kubernetes namespace" });
+  const before = await rows.count();
+  await rows.first().getByRole("checkbox").check();
   await app.getByRole("button", { name: "Delete", exact: true }).click();
   await app.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
   const deleted = app.getByRole("dialog", { name: "Objects deleted" });
   await expect(deleted.getByRole("status")).toHaveText(/OK/);
   await deleted.getByRole("button", { name: "Close" }).last().click();
-  await expect(app.locator("tbody tr", { hasText: "Kubernetes namespace" })).toHaveCount(0);
+  await expect(rows).toHaveCount(before - 1);
 
   const choosing = app.waitForEvent("filechooser");
   await app.getByRole("button", { name: "Restore backup…" }).click();
