@@ -1,5 +1,5 @@
 import { useMemo, useState } from "preact/hooks";
-import { fieldKind, fieldPaths, getAll, getPath, parseField, replaceText, show, updatePath, type FieldKind } from "../api/fieldedit";
+import { cellValue, fieldKind, fieldPaths, getAll, getPath, parseField, replaceText, show, updatePath, type FieldKind } from "../api/fieldedit";
 import { SCHEMA_PRESETS } from "../api/schemas";
 import { parseBackup, planRestore, readSchemas, restoreObject, type RestoreItem, type SettingsBackup } from "../api/backup";
 import { copyToScope, parseScopes, SCOPE_LABELS, scopeNoun, type ScopeCopyResult, type ScopeKind } from "../api/scopecopy";
@@ -51,6 +51,9 @@ export function Settings() {
 
   const schemas = useAsync((signal) => client.schemas(signal), [client]);
   const objects = useAsync((signal) => client.settings(schemaId, undefined, signal), [client, schemaId]);
+  const paths = useMemo(() => fieldPaths((objects.data ?? []).map((o) => o.value)), [objects.data]);
+  const shown = (params.get("columns") ?? "").split(",").filter(Boolean);
+  const showColumns = (next: string[]) => navigate("/settings", { schema: schemaId, ...(next.length ? { columns: next.join(",") } : {}) });
   const preset = SCHEMA_PRESETS.find((p) => p.schemaId === schemaId);
 
   const exportObjects = (rows: SettingsObject[]) =>
@@ -90,6 +93,7 @@ export function Settings() {
   const columns: Column<SettingsObject>[] = [
     { key: "summary", label: "Summary", value: (o) => o.summary || o.objectId, render: (o) => <span>{stripHtml(o.summary) || <code>{o.objectId.slice(0, 24)}…</code>}</span> },
     { key: "scope", label: "Scope", value: (o) => o.scope },
+    ...shown.map((path): Column<SettingsObject> => ({ key: `value:${path}`, label: path, truncate: true, value: (o) => cellValue(o.value, path) })),
     { key: "modified", label: "Modified", value: (o) => o.modificationInfo?.lastModifiedTime, render: (o) => time(o.modificationInfo?.lastModifiedTime) },
     { key: "by", label: "By", value: (o) => o.modificationInfo?.lastModifiedBy ?? "" },
   ];
@@ -104,6 +108,13 @@ export function Settings() {
       <div class="row" style={{ marginBottom: "0.8rem" }}>
         <SchemaPicker value={schemaId} schemas={schemas.data?.map((s) => ({ id: s.schemaId, name: s.displayName })) ?? []} onChange={(id) => navigate("/settings", { schema: id })} />
         {preset?.replaces && <span class="muted">Replaces the deprecated <code>{preset.replaces}</code></span>}
+        {paths.some((p) => !shown.includes(p)) && (
+          <select aria-label="Add a column" value="" onChange={(e) => showColumns([...shown, e.currentTarget.value])}>
+            <option value="">Add a column…</option>
+            {paths.filter((p) => !shown.includes(p)).map((p) => <option key={p} value={p}>{p}</option>)}
+          </select>
+        )}
+        {shown.map((p) => <button key={p} type="button" class="small" aria-label={`Remove column ${p}`} onClick={() => showColumns(shown.filter((s) => s !== p))}>{p} ×</button>)}
       </div>
       <Async state={objects} what="Loading settings">
         {(rows) => (

@@ -281,6 +281,33 @@ test("flags API tokens that expire soon", async ({ app }) => {
   await expect(app.locator("tbody tr")).toHaveCount(1);
 });
 
+test("shows a field of the settings objects as a column to filter by", async ({ app }) => {
+  await withEnvironments(app);
+  await app.goto("/#/settings?schema=builtin:alerting.profile");
+  await expect(app.getByText("Payments on-call")).toBeVisible();
+  await app.getByLabel("Add a column").selectOption("severityRules[].severityLevel");
+  await app.getByLabel("Add a column").selectOption("name");
+  await expect(app.getByRole("columnheader", { name: "severityRules[].severityLevel" })).toBeVisible();
+  await expect(app.locator("tbody tr", { hasText: "Payments on-call" })).toContainText(/[A-Z_]+, [A-Z_]+/);
+  await app.getByRole("button", { name: "Remove column name", exact: true }).click();
+  await expect(app.getByRole("columnheader", { name: "name", exact: true })).toHaveCount(0);
+  // The columns are part of the address and belong to this schema only.
+  await app.reload();
+  await expect(app.getByRole("columnheader", { name: "severityRules[].severityLevel" })).toBeVisible();
+  await app.getByLabel("Schema").selectOption("builtin:management-zones");
+  await expect(app.getByRole("columnheader", { name: "severityRules[].severityLevel" })).toHaveCount(0);
+});
+
+test("extension details name the minimum versions of every installed version", async ({ app }) => {
+  await withEnvironments(app);
+  await app.goto("/#/extensions");
+  await app.locator("tbody tr", { hasText: "queue" }).first().getByRole("cell").first().click();
+  const dialog = app.getByRole("dialog");
+  await expect(dialog).toContainText("minDynatraceVersion");
+  await expect(dialog).toContainText("1.330");
+  await expect(dialog).toContainText("not declared");
+});
+
 test("changes one field on every selected alerting profile, also inside its rules", async ({ app }) => {
   await withEnvironments(app);
   await app.goto("/#/settings?schema=builtin:alerting.profile");
@@ -697,6 +724,33 @@ test("workflows: runs, cancels, deactivates, copies to other environments, expor
   await app.getByRole("dialog").getByRole("button", { name: "Move to trash" }).click();
   await app.getByRole("dialog", { name: "Workflows moved to trash" }).getByRole("button", { name: "Close" }).last().click();
   await expect(app.locator("tr", { hasText: "Imported report" })).toHaveCount(0);
+});
+
+test("workflows: admin mode shows everyone's, and owner and visibility change together", async ({ app }) => {
+  await withEnvironments(app, [{ ...ENVIRONMENTS[0]!, platformUrl: `${MOCK}/production`, platformToken: "dt0s16.MOCK.production" }]);
+  await app.addInitScript(() => localStorage.setItem("dmm.platformProxy", "http://127.0.0.1:8797"));
+  await app.goto("/#/workflows");
+  await expect(app.locator("tr", { hasText: "Manual cleanup" }).first()).toBeVisible();
+  const payroll = app.locator("tr", { hasText: "Payroll sync" });
+  await expect(payroll).toHaveCount(0);
+  await app.getByLabel("Workflow admin mode").check();
+  await expect(payroll).toContainText("private");
+
+  await payroll.getByLabel("Select row").check();
+  await app.getByRole("button", { name: "Owner and visibility…" }).click();
+  const dialog = app.getByRole("dialog", { name: "Owner and visibility of 1 workflow" });
+  await expect(dialog.getByRole("button", { name: "Review…" })).toBeDisabled();
+  await dialog.getByRole("combobox", { name: "Owner" }).selectOption("GROUP");
+  await dialog.getByLabel(/Group ID/).fill("finance-team");
+  await dialog.getByRole("combobox", { name: "Visibility" }).selectOption("public");
+  await dialog.getByRole("button", { name: "Review…" }).click();
+  const review = app.getByRole("dialog", { name: "Change 1 workflow?" });
+  await expect(review).toContainText("owner finance-user → group finance-team, private → public");
+  await review.getByRole("button", { name: "Change", exact: true }).click();
+  await app.getByRole("dialog", { name: "Workflows changed" }).getByRole("button", { name: "Close" }).last().click();
+  await expect(payroll).toContainText("finance-team group");
+  await app.getByLabel("Workflow admin mode").uncheck();
+  await expect(payroll).toContainText("public");
 });
 
 test("workflows without a platform token say what is missing", async ({ app }) => {

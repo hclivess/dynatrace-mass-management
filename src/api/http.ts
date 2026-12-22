@@ -63,12 +63,12 @@ export class Http {
     private readonly fetchImpl: typeof fetch = globalThis.fetch.bind(globalThis),
     readonly readOnly = false,
     /** Platform calls: always Bearer (OAuth tokens have no dt0s prefix), plus the proxy's target header. */
-    private readonly platform?: { headers: Record<string, string> },
+    private readonly platform?: { headers: Record<string, string>; query?: Query },
   ) {}
 
   url(path: string, query?: Query): string {
     const url = new URL(this.apiRoot + path);
-    for (const [key, value] of Object.entries(query ?? {})) {
+    for (const [key, value] of Object.entries({ ...this.platform?.query, ...query })) {
       if (value !== undefined && value !== null && value !== "") url.searchParams.set(key, String(value));
     }
     return url.toString();

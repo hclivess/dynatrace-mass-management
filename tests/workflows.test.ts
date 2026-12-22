@@ -6,8 +6,10 @@ import {
   listExecutions,
   listWorkflows,
   parseWorkflowFile,
+  planAccess,
   portable,
   runWorkflow,
+  setAccess,
   setDeployed,
   sinceOf,
   splitByTitle,
@@ -104,4 +106,24 @@ it("turns a relative range into a start time", () => {
   expect(sinceOf("now-7d", now)).toBe(Date.parse("2026-12-01T12:00:00Z"));
   expect(sinceOf("now-30m", now)).toBe(Date.parse("2026-12-08T11:30:00Z"));
   expect(() => sinceOf("yesterday", now)).toThrow(/Unsupported/);
+});
+
+describe("owner and visibility", () => {
+  const w = (over: object) => ({ id: "a", title: "A", triggerType: "Manual", lastExecution: null, owner: "u1", ownerType: "USER" as const, isPrivate: true, ...over });
+  it("plans only what differs, and leaves out workflows that already match", () => {
+    const plan = planAccess([w({}), w({ id: "b", owner: "g1", ownerType: "GROUP" }), w({ id: "c", owner: "g1", ownerType: "GROUP", isPrivate: false })], { owner: "g1", ownerType: "GROUP", isPrivate: false });
+    expect(plan.map((p) => [p.workflow.id, p.change, p.note])).toEqual([
+      ["a", { owner: "g1", ownerType: "GROUP", isPrivate: false }, "owner u1 → group g1, private → public"],
+      ["b", { isPrivate: false }, "private → public"],
+    ]);
+    expect(planAccess([w({})], {})).toEqual([]);
+  });
+  it("patches the workflow, in admin mode with adminAccess on every call", async () => {
+    const fetchMock = vi.fn(async () => new Response("{}"));
+    const admin = new Http("http://proxy", "t", fetchMock as unknown as typeof fetch, false, { headers: {}, query: { adminAccess: true } });
+    await setAccess(admin, "a/b", { isPrivate: false });
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe(`${ROOT}/workflows/a%2Fb?adminAccess=true`);
+    expect([init.method, init.body]).toEqual(["PATCH", JSON.stringify({ isPrivate: false })]);
+  });
 });

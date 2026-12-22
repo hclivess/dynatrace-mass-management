@@ -7,6 +7,8 @@
  * - list: GET /workflows with `limit`/`offset`, answer `{ count, results }`
  * - run: POST /workflows/{id}/run with `{ input?, params? }`, answer an Execution
  * - activate: PATCH /workflows/{id} with `{ isDeployed }`
+ * - owner and visibility: PATCH /workflows/{id} with `{ owner, ownerType, isPrivate }`
+ * - every call takes `adminAccess=true` (Workflow admin mode), which needs automation:workflows:admin
  * - export: GET /workflows/{id}/export, a WorkflowExport (no isDeployed, no modification info)
  * - create: POST /workflows with a WorkflowCreate (`id` optional)
  * - trash: DELETE /workflows/{id}?trash=true (without it the delete is permanent)
@@ -90,6 +92,30 @@ export function runWorkflow(http: Http, id: string): Promise<Execution> {
 
 export function setDeployed(http: Http, id: string, isDeployed: boolean): Promise<Workflow> {
   return http.request<Workflow>("PATCH", `${ROOT}/workflows/${encodeURIComponent(id)}`, { body: { isDeployed } });
+}
+
+export type Access = Partial<Pick<Workflow, "owner" | "ownerType" | "isPrivate">>;
+
+export function setAccess(http: Http, id: string, access: Access): Promise<Workflow> {
+  return http.request<Workflow>("PATCH", `${ROOT}/workflows/${encodeURIComponent(id)}`, { body: access });
+}
+
+/** Workflows the change would alter, each with only the fields that differ, and a line for the preview. */
+export function planAccess(workflows: Workflow[], wanted: Access): { workflow: Workflow; change: Access; note: string }[] {
+  return workflows.flatMap((workflow) => {
+    const change: Access = {};
+    const notes: string[] = [];
+    if (wanted.owner && (wanted.owner !== workflow.owner || wanted.ownerType !== workflow.ownerType)) {
+      change.owner = wanted.owner;
+      change.ownerType = wanted.ownerType;
+      notes.push(`owner ${workflow.owner ?? "unknown"} → ${wanted.ownerType === "GROUP" ? "group" : "user"} ${wanted.owner}`);
+    }
+    if (wanted.isPrivate !== undefined && wanted.isPrivate !== workflow.isPrivate) {
+      change.isPrivate = wanted.isPrivate;
+      notes.push(wanted.isPrivate ? "public → private" : "private → public");
+    }
+    return notes.length ? [{ workflow, change, note: notes.join(", ") }] : [];
+  });
 }
 
 export function exportWorkflow(http: Http, id: string, signal?: AbortSignal): Promise<WorkflowExport> {

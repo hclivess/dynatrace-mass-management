@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fieldKind, fieldPaths, getPath, parseField, replaceText, setPath, show } from "../src/api/fieldedit";
+import { cellValue, fieldKind, fieldPaths, getPath, parseField, replaceText, setPath, show } from "../src/api/fieldedit";
 
 const profile = { name: "Payments", managementZone: null, severityRules: [{ severityLevel: "ERROR", delayInMinutes: 5 }], tags: ["a", "b"], options: { enabled: true } };
 
@@ -9,6 +9,16 @@ describe("fieldPaths", () => {
   });
   it("merges fields across objects", () => {
     expect(fieldPaths([{ a: 1 }, { b: { c: "x" } }])).toEqual(["a", "b.c"]);
+  });
+});
+
+describe("cellValue", () => {
+  it("keeps numbers and booleans, joins lists, and is empty when nothing is set", () => {
+    expect(cellValue(profile, "options.enabled")).toBe(true);
+    expect(cellValue(profile, "severityRules[].delayInMinutes")).toBe(5);
+    expect(cellValue(profile, "tags")).toBe("a, b");
+    expect(cellValue(profile, "managementZone")).toBeUndefined();
+    expect(cellValue(profile, "missing[].x")).toBeUndefined();
   });
 });
 

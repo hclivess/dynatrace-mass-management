@@ -33,7 +33,7 @@ Try it without a Dynatrace account:
 4. **Export everything.** Every table exports to CSV or JSON; all Settings 2.0 objects of an environment back up to one file and restore from it; settings, dashboards and request naming rules export and import as JSON; Extensions 2.0 zips download exactly as uploaded (signature included) and upload after Dynatrace validates them.
 5. **See before, check after.** Every change shows a preview of what it will touch and asks first. Afterwards a result window lists what the API answered for each object, with the raw responses to read or download.
 6. **Find anything.** Press Ctrl+K (⌘K) or `/` and type what you want to do ("monitoring mode", "csv", "maintenance"); search covers pages, actions, settings types and DQL queries.
-7. **Workflows.** List the AutomationEngine workflows of an environment with their last run; run them, activate or deactivate them, export and import them as JSON, copy them to other environments (existing titles skipped, copies arrive deactivated) or move them to the trash. Below, the executions of a time range, with state, duration and the reason a run failed; running ones can be cancelled. Needs the local proxy (see [Platform APIs](#platform-apis)) and a platform token with `automation:workflows:read`, `automation:workflows:write` and `automation:workflows:run`.
+7. **Workflows.** List the AutomationEngine workflows of an environment with their last run; run them, activate or deactivate them, export and import them as JSON, copy them to other environments (existing titles skipped, copies arrive deactivated) or move them to the trash. Change their owner or visibility in bulk, and see everyone's in Workflow admin mode. Below, the executions of a time range, with state, duration and the reason a run failed; running ones can be cancelled. Needs the local proxy (see [Platform APIs](#platform-apis)) and a platform token with `automation:workflows:read`, `automation:workflows:write` and `automation:workflows:run`.
 8. **Look around.** Metric explorer with charts, entity queries, events (and sending deployment events), logs, releases, SLOs, extensions, network zones, audit log.
 9. **Every other endpoint: the API explorer.** All 1305 documented endpoints: 667 of the Environment API v2 and v1 and the Configuration API, and 638 of the Platform APIs (Grail/DQL, Documents, Automation, App Engine, SLOs, …), filterable by section, path, purpose and scope. Pick one, fill in its parameters and body (JSON, text, a file, or multipart), and send it to one or several environments at once. JSON and CSV answers show and download; installers and zips download as files. Changes ask first, and the read-only demo stays read-only. Every call can also be copied as a curl command, with the token left as a shell variable. Platform calls go through a small local proxy (see [Platform APIs](#platform-apis)). The list is generated from the docs tables in `docs/api/` (`node scripts/build-catalog.mjs`), which were read off docs.dynatrace.com page by page; a test fails if the two drift apart or if a path DMM calls is missing.
 
@@ -148,6 +148,14 @@ The hosted site's "Try it live" uses a read-only Playground token stored as the 
 `npm run mock` starts the mock on <http://localhost:8787/e/production> (also `staging`, `development`; token `dt0c01.MOCK…`). Its `/platform/…` paths refuse cross-site browser requests like the real platform domain and take `dt0s16.MOCK…` as Bearer. All its data is invented.
 
 Every push runs the tests on Linux, Windows and macOS and the end-to-end self-test. A push to `main` then deploys GitHub Pages; a tag `v*` attaches the zipped site with its `.sha256` to the GitHub release. The version lives only in `package.json`.
+
+## Changes in 2.11.0
+
+- **Owner and visibility of workflows**: select workflows, then *Owner and visibility…* to hand them to a user or group and to make them public or private. Dynatrace takes the owner as an ID; IDs already used by other workflows are suggested.
+- **Workflow admin mode** on the Workflows page lists everyone's workflows, private ones included, and changes them without making the token's user the actor. Needs `automation:workflows:admin`.
+- **Settings fields as columns**: *Add a column…* on the Settings page shows any field of the objects in the table, to sort, filter and export by. For example, the AWS and Azure connections (`builtin:hyperscaler-authentication.connections.aws` and `.azure`) with their consumers.
+- **Extension details** name the minimum Dynatrace and EEC version each installed version declares.
+- Activating or deactivating workflows outside admin mode now says that Dynatrace makes the token's user the actor.
 
 ## Changes in 2.10.0
 

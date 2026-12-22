@@ -51,6 +51,15 @@ export function getPath(value: unknown, path: Path): unknown {
   return path.includes("[]") ? all : all[0];
 }
 
+/** The value at `path` for a table cell, which sorts and filters on it; lists read "a, b". */
+export function cellValue(value: unknown, path: Path): string | number | boolean | undefined {
+  const text = (v: unknown) => (v !== null && typeof v === "object" ? JSON.stringify(v) : String(v));
+  const all = getAll(value, path).flat().filter((v) => v !== undefined && v !== null);
+  const [only] = all;
+  if (all.length === 1 && (typeof only === "number" || typeof only === "boolean")) return only;
+  return all.length ? all.map(text).join(", ") : undefined;
+}
+
 /** A copy of `value` with `update` applied at `path`; missing parent objects are created, missing lists are left alone. */
 export function updatePath<T>(value: T, path: Path, update: (current: unknown) => unknown): T {
   const segments = path.split(".");

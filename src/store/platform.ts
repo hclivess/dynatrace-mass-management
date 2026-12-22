@@ -1,7 +1,7 @@
 /** Platform API calls of one environment, through the local proxy (scripts/platform-proxy.mjs). */
 import { platformRootOf } from "../api/environment";
 import { platformTarget } from "../api/explorer";
-import { Http } from "../api/http";
+import { Http, type Query } from "../api/http";
 import type { Environment } from "./vault";
 
 export const PROXY_KEY = "dmm.platformProxy";
@@ -15,10 +15,10 @@ export function savedProxy(): string {
   }
 }
 
-export function platformHttp(env: Environment, proxy: string): Http {
+export function platformHttp(env: Environment, proxy: string, query?: Query): Http {
   const target = platformTarget(env, platformRootOf);
   if ("error" in target) throw new Error(target.error);
-  return new Http(proxy.trim().replace(/\/+$/, ""), target.token, undefined, env.readOnly === true, { headers: { "X-DMM-Target": target.root } });
+  return new Http(proxy.trim().replace(/\/+$/, ""), target.token, undefined, env.readOnly === true, { headers: { "X-DMM-Target": target.root }, query });
 }
 
 /** The same error, or how to start the proxy when that is what is missing. */

@@ -509,6 +509,8 @@ function workflowsOf(e) {
   if (e.name === "production") {
     workflows.push(make(2, "Restart on problem", "Event", true, { eventTrigger: { isActive: true, triggerConfiguration: { type: "event", value: { query: "event.kind == \"DAVIS_PROBLEM\"" } } } }));
     workflows.push(make(3, "Manual cleanup", "Manual", false, {}));
+    // Someone else's private workflow: listed only in Workflow admin mode.
+    workflows.push({ ...make(4, "Payroll sync", "Manual", false, {}), owner: "finance-user", actor: "finance-user", isPrivate: true });
   }
   const executions = workflows.filter((w) => w.isDeployed).map((w, i) => ({
     id: `${w.id}-ex-1`, workflow: w.id, title: w.title, state: i === 1 ? "ERROR" : "SUCCESS", stateInfo: i === 1 ? "Task report failed" : null,
@@ -528,12 +530,14 @@ function listed(a, w) {
 /** AutomationEngine paths as `@dynatrace-sdk/client-automation` 8.10.0 calls them. */
 function automationRoute(e, method, path, body, query) {
   const a = workflowsOf(e);
+  const admin = query.get("adminAccess") === "true";
   const json = (b, status = 200) => ({ status, body: b });
   const missing = (what) => json({ error: { code: 404, message: `${what} not found` } }, 404);
   if (path === "/workflows" && method === "GET") {
     const limit = Number(query.get("limit") ?? 100);
     const offset = Number(query.get("offset") ?? 0);
-    return json({ count: a.workflows.length, results: a.workflows.slice(offset, offset + limit).map((w) => listed(a, w)) });
+    const visible = a.workflows.filter((w) => admin || !w.isPrivate || w.owner === "token-user");
+    return json({ count: visible.length, results: visible.slice(offset, offset + limit).map((w) => listed(a, w)) });
   }
   if (path === "/workflows" && method === "POST") {
     if (typeof body?.title !== "string" || !body.title.trim()) return json({ error: { code: 400, message: "title: must not be blank" } }, 400);
@@ -570,7 +574,8 @@ function automationRoute(e, method, path, body, query) {
     return json(x, 201);
   }
   if (!m[2] && method === "PATCH") {
-    Object.assign(w, body, { modificationInfo: { lastModifiedBy: "token-user", lastModifiedTime: new Date().toISOString() } });
+    // Whoever updates a workflow becomes its actor, except in admin mode.
+    Object.assign(w, body, admin ? {} : { actor: "token-user" }, { modificationInfo: { lastModifiedBy: "token-user", lastModifiedTime: new Date().toISOString() } });
     return json(listed(a, w));
   }
   if (!m[2] && method === "DELETE") {

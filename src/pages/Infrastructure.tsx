@@ -128,7 +128,12 @@ export function Extensions() {
   const details = (e: Extension) =>
     run(async () => {
       const [versions, active, configs] = await Promise.all([
-        client.extensionVersions(e.extensionName),
+        // Only the details of a version name the OneAgent and Extension Execution Controller it needs.
+        client.extensionVersions(e.extensionName).then((all) => Promise.all(all.map((v) =>
+          client.extension(e.extensionName, v.version).then(
+            (d) => ({ ...v, minDynatraceVersion: d.minDynatraceVersion ?? "not declared", minEECVersion: d.minEECVersion ?? "not declared" }),
+            (err: Error) => ({ ...v, requirements: err.message }),
+          )))),
         client.extensionEnvironmentConfig(e.extensionName).catch((err: Error) => err.message),
         client.extensionConfigs(e.extensionName).catch((err: Error) => err.message),
       ]);
